@@ -1,0 +1,14 @@
+/// `coretext`: shapes text and draws glyphs with macOS's CoreText. It knows nothing about `vein2d`.
+/// Consumers need `Dep { name: "coretext", allow_ffi: true }` and `provide { coretext.CoreText }`.
+Package {
+    name: "coretext"
+    caps: []
+    ffi: Ffi {
+        symbols: ["bct_*"]
+        macos: Link {
+            c_sources: ["shim.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["CoreFoundation", "CoreGraphics", "CoreText"]
+        }
+    }
+}

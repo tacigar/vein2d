@@ -1,0 +1,76 @@
+namespace coretext
+
+/// Whether any pixel satisfies `f`, given red, green, blue and alpha.
+priv fn any_pixel(rgba: [u8], f: (u8, u8, u8, u8) -> bool) -> bool {
+    for i in 0..rgba.len() / 4 {
+        if f(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]) { return true }
+    }
+    false
+}
+
+@target(os: "macos")
+test "a line runs left to right and a space draws nothing" {
+    provide { CoreText } {
+        let font = Font.system(32.0)?
+        defer Font.close(move font)
+        let line = font.shape("A b")?
+        assert line.glyphs.len() == 3
+        assert line.glyphs[0].x < line.glyphs[1].x && line.glyphs[1].x < line.glyphs[2].x
+        assert line.width > line.glyphs[2].x
+        assert font.box_of(line.glyphs[1]) == Box {}
+        assert font.shape("")?.glyphs.is_empty()
+        let m = font.metrics()
+        assert m.ascent > 20.0 && m.descent > 4.0
+    }
+}
+
+@target(os: "macos")
+test "a letter is white, upright and inside its box" {
+    provide { CoreText } {
+        let font = Font.system(64.0)?
+        defer Font.close(move font)
+        let glyph = font.shape("L")?.glyphs[0]
+        let area = font.box_of(glyph)
+        let pixels = font.draw(glyph, area)?
+        assert any_pixel(pixels, { r, g, b, a => r == 255 && g == 255 && b == 255 && a == 255 })
+        // The foot of an L is wider than its top.
+        let row = area.width.to_u64() * 4
+        let top: u64 = 0
+        let foot: u64 = 0
+        let height = area.height.to_u64()
+        for x in 0..area.width.to_u64() {
+            if pixels[row * (height / 4) + x * 4 + 3] > 128 { top += 1 }
+            if pixels[row * (height - 5) + x * 4 + 3] > 128 { foot += 1 }
+        }
+        assert top > 0 && foot > top * 2
+    }
+}
+
+@target(os: "macos")
+test "Japanese and emoji come from fallback fonts, and emoji keep their colors" {
+    provide { CoreText } {
+        let font = Font.system(32.0)?
+        defer Font.close(move font)
+        let line = font.shape("a血🩸")?
+        assert line.glyphs.len() == 3
+        assert line.glyphs[0].font == 0 && line.glyphs[1].font != 0 && line.glyphs[2].font != 0
+        assert line.glyphs[1].font != line.glyphs[2].font
+        let kanji = line.glyphs[1]
+        assert any_pixel(font.draw(kanji, font.box_of(kanji))?, { _, _, _, a => a == 255 })
+        let drop = line.glyphs[2]
+        assert any_pixel(font.draw(drop, font.box_of(drop))?, { r, g, _, a => a == 255 && r > 150 && g < 100 })
+    }
+}
+
+@target(os: "macos")
+test "bytes that aren't a font are refused" {
+    provide { CoreText } {
+        match try Font.from_data([1, 2, 3], 16.0) {
+            .Ok(f) => {
+                Font.close(move f)
+                assert false
+            }
+            .Err(e) => assert e == .BadFont
+        }
+    }
+}
