@@ -26,8 +26,9 @@ pub linear struct StreamBuffer { priv staging: u64, priv buffer: u64, priv capac
 
 /// Something a render pass can draw into. It doesn't own the texture: a window's target is valid
 /// only until its `Commands` are submitted, and a texture's only until the texture is released.
+/// `width` and `height` are in pixels.
 @derive(Copy)
-pub struct Target { priv raw: u64 }
+pub struct Target { priv raw: u64, width: u32, height: u32 }
 
 @derive(Copy, Eq, Show)
 pub enum Event {
@@ -164,7 +165,7 @@ pub extern service Sdl {
     priv fn raw_generate_mipmaps(c: Commands, t: u64) = "SDL_GenerateMipmapsForGPUTexture"
     priv fn raw_stream_floats(c: Commands, d: Device, staging: u64, buffer: u64, data: [f32]) -> bool = "bsdl_stream_floats"
     priv fn raw_push_vertex_uniforms(c: Commands, data: [f32]) = "bsdl_push_vertex_uniforms"
-    priv fn raw_acquire_swapchain(c: Commands, w: Window, mut out: u64) -> bool = "bsdl_acquire_swapchain"
+    priv fn raw_acquire_swapchain(c: Commands, w: Window, mut out: u64, mut width: u32, mut height: u32) -> bool = "bsdl_acquire_swapchain"
     priv fn raw_submit(c: u64) -> bool = "SDL_SubmitGPUCommandBuffer"
     priv fn raw_begin_render_pass(c: Commands, target: u64, r: f32, g: f32, b: f32, a: f32) -> Option<RenderPass> = "bsdl_begin_render_pass"
     priv fn raw_end_render_pass(p: u64) = "SDL_EndGPURenderPass"
@@ -447,8 +448,14 @@ pub fn Device.release_sampler(d: Device, move s: Sampler) needs { Sdl } {
 
 /// An `RGBA8` texture to render into, for drawing without a window.
 pub fn Device.create_target_texture(d: Device, width: u32, height: u32) -> Texture needs { Sdl } fails { Error } {
+    d.create_target_texture_as(RGBA8, width, height)?
+}
+
+/// As `create_target_texture`, but in `format`, such as `Device.window_format`. A pipeline draws only
+/// into targets of its own format.
+pub fn Device.create_target_texture_as(d: Device, format: u32, width: u32, height: u32) -> Texture needs { Sdl } fails { Error } {
     check_texture_size(width, height)?
-    let raw = Sdl.raw_create_target_texture(d, RGBA8, width, height)
+    let raw = Sdl.raw_create_target_texture(d, format, width, height)
     if raw == 0 { fail last_error() }
     Texture { raw, width, height, levels: 1 }
 }
@@ -465,7 +472,7 @@ pub fn Device.read_pixels(d: Device, t: Texture) -> Vec<u8> needs { Sdl } fails 
     out
 }
 
-pub fn Texture.target(t: Texture) -> Target { Target { raw: t.raw } }
+pub fn Texture.target(t: Texture) -> Target { Target { raw: t.raw, width: t.width, height: t.height } }
 
 /// Starts recording GPU work. Finish with `Commands.submit`.
 pub fn Device.commands(d: Device) -> Commands needs { Sdl } fails { Error } {
@@ -476,8 +483,10 @@ pub fn Device.commands(d: Device) -> Commands needs { Sdl } fails { Error } {
 /// the window is minimized; submit the commands anyway.
 pub fn Commands.window_target(c: Commands, w: Window) -> Option<Target> needs { Sdl } fails { Error } {
     let raw: u64 = 0
-    check(Sdl.raw_acquire_swapchain(c, w, mut raw))?
-    if raw == 0 { .None } else { .Some(Target { raw }) }
+    let width: u32 = 0
+    let height: u32 = 0
+    check(Sdl.raw_acquire_swapchain(c, w, mut raw, mut width, mut height))?
+    if raw == 0 { .None } else { .Some(Target { raw, width, height }) }
 }
 
 /// Replaces the start of `b` for the draws recorded after this. Call it before `begin_pass`.

@@ -364,9 +364,10 @@ bool bsdl_read_pixels(SDL_GPUDevice *device, SDL_GPUTexture *texture, uint32_t w
 }
 
 /* `*out` stays NULL when the window has no image to draw into, such as while minimized. */
-bool bsdl_acquire_swapchain(SDL_GPUCommandBuffer *cmd, SDL_Window *window, uint64_t *out) {
+bool bsdl_acquire_swapchain(SDL_GPUCommandBuffer *cmd, SDL_Window *window, uint64_t *out,
+                            uint32_t *width, uint32_t *height) {
     SDL_GPUTexture *texture = NULL;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window, &texture, NULL, NULL)) return false;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window, &texture, width, height)) return false;
     *out = (uint64_t)(uintptr_t)texture;
     return true;
 }
