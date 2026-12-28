@@ -72,7 +72,8 @@ bool bsdl_poll_event(bsdl_event *out) {
 
 SDL_GPUShader *bsdl_create_shader(SDL_GPUDevice *device, const uint8_t *code, size_t code_size,
                                   const char *entry, uint32_t format, uint32_t stage,
-                                  uint32_t samplers, uint32_t uniform_buffers) {
+                                  uint32_t samplers, uint32_t uniform_buffers,
+                                  uint32_t storage_buffers) {
     SDL_GPUShaderCreateInfo info = {
         .code = code,
         .code_size = code_size,
@@ -81,6 +82,7 @@ SDL_GPUShader *bsdl_create_shader(SDL_GPUDevice *device, const uint8_t *code, si
         .stage = (SDL_GPUShaderStage)stage,
         .num_samplers = samplers,
         .num_uniform_buffers = uniform_buffers,
+        .num_storage_buffers = storage_buffers,
     };
     SDL_ClearError();
     SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
@@ -383,6 +385,11 @@ SDL_GPURenderPass *bsdl_begin_render_pass(SDL_GPUCommandBuffer *cmd, uint64_t te
 void bsdl_bind_vertex_buffer(SDL_GPURenderPass *pass, uint64_t buffer) {
     SDL_GPUBufferBinding binding = {.buffer = (SDL_GPUBuffer *)(uintptr_t)buffer};
     SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+}
+
+void bsdl_bind_fragment_storage(SDL_GPURenderPass *pass, uint64_t buffer) {
+    SDL_GPUBuffer *storage = (SDL_GPUBuffer *)(uintptr_t)buffer;
+    SDL_BindGPUFragmentStorageBuffers(pass, 0, &storage, 1);
 }
 
 /* Binds one sampler with each of the textures, from slot 0. */

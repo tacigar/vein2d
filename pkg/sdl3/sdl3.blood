@@ -21,7 +21,7 @@ pub struct Error { message: str }
 /// A texture, with its size in pixels.
 pub linear struct Texture { priv raw: u64, priv width: u32, priv height: u32, priv levels: u32 }
 
-/// A vertex buffer whose contents change every frame.
+/// A buffer of vertices, or of numbers for a shader, whose contents change every frame.
 pub linear struct StreamBuffer { priv staging: u64, priv buffer: u64, priv capacity: u64 }
 
 /// Something a render pass can draw into. It doesn't own the texture: a window's target is valid
@@ -58,10 +58,10 @@ pub enum Stage { Vertex, Fragment }
 @derive(Copy, Eq, Show)
 pub struct Color { r: f32, g: f32, b: f32, a: f32 = 1.0 }
 
-/// What a shader reads besides vertices. Textures come from `RenderPass.bind_textures` and uniforms
-/// from `Commands.vertex_uniforms`.
+/// What a shader reads besides vertices. Textures come from `RenderPass.bind_textures`, uniforms from
+/// `Commands.vertex_uniforms` and storage buffers from `RenderPass.bind_storage_buffer`.
 @derive(Copy)
-pub struct ShaderInputs { textures: u32 = 0, uniform_buffers: u32 = 0 }
+pub struct ShaderInputs { textures: u32 = 0, uniform_buffers: u32 = 0, storage_buffers: u32 = 0 }
 
 @derive(Copy)
 pub struct PipelineOptions {
@@ -80,12 +80,13 @@ pub enum Filter { Nearest, Linear }
 @repr(C) @derive(Copy)
 pub struct VertexAttribute {
     location: u32
-    /// `UINT4`, `FLOAT`, `FLOAT2`, `FLOAT4` or `BYTE4_UNIT`.
+    /// `UINT`, `UINT4`, `FLOAT`, `FLOAT2`, `FLOAT4` or `BYTE4_UNIT`.
     format: u32
     /// Bytes from the start of the vertex.
     offset: u32
 }
 
+pub const UINT: u32 = 5
 pub const UINT4: u32 = 8
 pub const FLOAT: u32 = 9
 pub const FLOAT2: u32 = 10
@@ -101,6 +102,7 @@ priv const WINDOW_RESIZABLE: u64 = 0x20
 priv const WINDOW_HIGH_PIXEL_DENSITY: u64 = 0x2000
 priv const SHADER_FORMAT_MSL: u32 = 16
 priv const BUFFER_USAGE_VERTEX: u32 = 1
+priv const BUFFER_USAGE_STORAGE: u32 = 8
 priv const EVENT_QUIT: u32 = 0x100
 priv const EVENT_KEY_DOWN: u32 = 0x300
 priv const EVENT_MOUSE_MOTION: u32 = 0x400
@@ -139,7 +141,7 @@ pub extern service Sdl {
     priv fn raw_set_swapchain(d: Device, w: Window, composition: u32, present_mode: u32) -> bool = "SDL_SetGPUSwapchainParameters"
     priv fn raw_window_format(d: Device, w: Window) -> u32 = "SDL_GetGPUSwapchainTextureFormat"
 
-    priv fn raw_create_shader(d: Device, code: [u8], entry: std.ffi.CStr, format: u32, stage: u32, samplers: u32, uniform_buffers: u32) -> Option<Shader> = "bsdl_create_shader"
+    priv fn raw_create_shader(d: Device, code: [u8], entry: std.ffi.CStr, format: u32, stage: u32, samplers: u32, uniform_buffers: u32, storage_buffers: u32) -> Option<Shader> = "bsdl_create_shader"
     priv fn raw_release_shader(d: Device, s: u64) = "SDL_ReleaseGPUShader"
     priv fn raw_create_pipeline(d: Device, vertex: Shader, fragment: Shader, color_format: u32, stride: u32, per_instance: bool, blend: bool, strip: bool, attributes: [VertexAttribute]) -> Option<Pipeline> = "bsdl_create_pipeline"
     priv fn raw_release_pipeline(d: Device, p: u64) = "SDL_ReleaseGPUGraphicsPipeline"
@@ -168,6 +170,7 @@ pub extern service Sdl {
     priv fn raw_end_render_pass(p: u64) = "SDL_EndGPURenderPass"
     priv fn raw_bind_pipeline(p: RenderPass, pipeline: Pipeline) = "SDL_BindGPUGraphicsPipeline"
     priv fn raw_bind_vertex_buffer(p: RenderPass, b: u64) = "bsdl_bind_vertex_buffer"
+    priv fn raw_bind_fragment_storage(p: RenderPass, b: u64) = "bsdl_bind_fragment_storage"
     priv fn raw_bind_textures(p: RenderPass, textures: [TextureRef], s: Sampler) = "bsdl_bind_textures"
     priv fn raw_draw(p: RenderPass, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32) = "SDL_DrawGPUPrimitives"
 }
@@ -283,7 +286,7 @@ pub fn Device.window_format(d: Device, w: Window) -> u32 needs { Sdl } { Sdl.raw
 /// Compiles one entry point of an MSL source file.
 pub fn Device.create_shader(d: Device, msl: str, entry: std.ffi.CStr, stage: Stage, inputs: ShaderInputs) -> Shader needs { Sdl } fails { Error } {
     let stage_code: u32 = match stage { .Vertex => 0, .Fragment => 1 }
-    created(Sdl.raw_create_shader(d, std.bytes.of_str(msl), entry, SHADER_FORMAT_MSL, stage_code, inputs.textures, inputs.uniform_buffers))?
+    created(Sdl.raw_create_shader(d, std.bytes.of_str(msl), entry, SHADER_FORMAT_MSL, stage_code, inputs.textures, inputs.uniform_buffers, inputs.storage_buffers))?
 }
 
 pub fn Device.release_shader(d: Device, move s: Shader) needs { Sdl } {
@@ -324,7 +327,7 @@ pub fn Device.create_stream_buffer(d: Device, capacity: u64) -> StreamBuffer nee
         fail Error { message: "stream buffer capacity is out of range" }
     }
     let bytes = (capacity * 4).to_u32()
-    let Buffer { raw: buffer } = created(Sdl.raw_create_buffer(d, BUFFER_USAGE_VERTEX, bytes))?
+    let Buffer { raw: buffer } = created(Sdl.raw_create_buffer(d, BUFFER_USAGE_VERTEX | BUFFER_USAGE_STORAGE, bytes))?
     let staging = Sdl.raw_create_upload_buffer(d, bytes)
     if staging == 0 {
         let e = last_error()
@@ -515,6 +518,9 @@ pub fn RenderPass.bind_pipeline(p: RenderPass, pipeline: Pipeline) needs { Sdl }
 pub fn RenderPass.bind_vertex_buffer(p: RenderPass, b: Buffer) needs { Sdl } { Sdl.raw_bind_vertex_buffer(p, b.raw) }
 
 pub fn RenderPass.bind_stream_buffer(p: RenderPass, b: StreamBuffer) needs { Sdl } { Sdl.raw_bind_vertex_buffer(p, b.buffer) }
+
+/// Binds the fragment shader's first storage buffer. In MSL it is the `[[buffer]]` after the uniforms.
+pub fn RenderPass.bind_storage_buffer(p: RenderPass, b: StreamBuffer) needs { Sdl } { Sdl.raw_bind_fragment_storage(p, b.buffer) }
 
 /// The most textures that a shader can use at once.
 pub const MAX_BOUND_TEXTURES: u64 = 16
