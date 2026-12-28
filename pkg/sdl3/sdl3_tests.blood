@@ -215,3 +215,60 @@ test "sounds play at once and end, and too many replace one another" {
         assert silent.playing() == 0
     }
 }
+
+priv fn push_number(mut out: Vec<u8>, value: u64, bytes: u64) {
+    for i in 0..bytes { out.push(((value >> (i * 8)) & 255).to_u8()) }
+}
+
+/// A WAV file with 16 bits per sample.
+priv fn wav(channels: u64, rate: u64, samples: [u64]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let size = samples.len() * 2
+    for c in std.bytes.of_str("RIFF") { out.push(c) }
+    push_number(mut out, 36 + size, 4)
+    for c in std.bytes.of_str("WAVEfmt ") { out.push(c) }
+    for (value, bytes) in [(16u64, 4u64), (1, 2), (channels, 2), (rate, 4), (rate * channels * 2, 4), (channels * 2, 2), (16, 2)] { push_number(mut out, value, bytes) }
+    for c in std.bytes.of_str("data") { out.push(c) }
+    push_number(mut out, size, 4)
+    for s in samples { push_number(mut out, s, 2) }
+    out
+}
+
+@target(os: "macos")
+test "WAV files are converted, and anything else is refused" {
+    provide { Sdl } {
+        // A quarter up on the left, and half down on the right.
+        let file = wav(2, 48000, [8192, 49152, 8192, 49152, 8192, 49152])
+        assert decode_wav(file, .Stereo)? == [0.25, -0.5, 0.25, -0.5, 0.25, -0.5]
+        assert decode_wav(file, .Mono)? == [-0.125, -0.125, -0.125]
+        let steady: Vec<u64> = Vec.filled(2400, 8192)
+        let resampled = decode_wav(wav(1, 24000, steady), .Mono)?
+        assert resampled.len() == 4800 && std.f32.abs(resampled[2400] - 0.25) < 0.001
+        let refused = try decode_wav([1, 2, 3], .Mono)
+        assert refused is .Err(_)
+    }
+}
+
+@target(os: "macos")
+test "music starts, changes and stops while sounds play" {
+    provide { Sdl, Pushing } {
+        assert Pushing.set_hint(c"SDL_AUDIO_DRIVER", c"dummy")
+        init()?
+        defer quit()
+        let speaker = Speaker.open()?
+        defer Speaker.close(move speaker)
+        // Far shorter than what the device asks for at once, so it goes round many times.
+        speaker.start_music([0.1, 0.2, 0.1, 0.2], .Stereo, .{})?
+        speaker.set_music_volume(0.5)?
+        speaker.play([0.1, 0.1], .{})?
+        delay_ns(60000000)
+        speaker.start_music([0.1], .Mono, volume: 0.3)?
+        delay_ns(30000000)
+        speaker.stop_music()
+        speaker.stop_music()
+        speaker.set_music_volume(1.0)?
+        let odd = try speaker.start_music([0.1, 0.2, 0.3], .Stereo, .{})
+        assert odd is .Err(_)
+        speaker.start_music([0.1], .Mono, .{})?
+    }
+}

@@ -144,6 +144,11 @@ pub extern service Sdl {
     priv fn raw_destroy_voice(voice: u64) = "SDL_DestroyAudioStream"
     priv fn raw_voice_queued(voice: u64) -> i32 = "bsdl_voice_queued"
     priv fn raw_play(voice: u64, samples: [f32], volume: f32, pitch: f32) -> bool = "bsdl_play"
+    priv fn raw_decode_wav(file: [u8], channels: i32, rate: i32, mut count: i32) -> u64 = "bsdl_decode_wav"
+    priv fn raw_take_samples(decoded: u64, mut out: [f32]) = "bsdl_take_samples"
+    priv fn raw_start_music(device: u32, samples: [f32], channels: i32, rate: i32, volume: f32, pitch: f32) -> u64 = "bsdl_start_music"
+    priv fn raw_stop_music(music: u64) = "bsdl_stop_music"
+    priv fn raw_set_music_volume(music: u64, volume: f32) -> bool = "bsdl_set_music_volume"
 
     priv fn raw_create_window(title: std.ffi.CStr, w: i32, h: i32, flags: u64) -> Option<Window> = "SDL_CreateWindow"
     priv fn raw_destroy_window(w: u64) = "SDL_DestroyWindow"
@@ -576,10 +581,16 @@ pub fn RenderPass.end(move p: RenderPass) needs { Sdl } {
     Sdl.raw_end_render_pass(raw)
 }
 
-/// Plays short sounds, several at once, on the computer's default output.
-pub linear struct Speaker { priv device: u32, priv voices: Vec<u64> }
+/// Plays short sounds, several at once, and one piece of music, on the computer's default output.
+pub linear struct Speaker { priv device: u32, priv voices: Vec<u64>, priv music: u64 }
 
-/// Samples per second in the sounds that `Speaker.play` takes.
+/// Stereo samples take turns: left, right, left and so on.
+@derive(Copy, Eq, Show)
+pub enum Channels { Mono, Stereo }
+
+priv fn Channels.count(c: Channels) -> i32 { match c { .Mono => 1, .Stereo => 2 } }
+
+/// Samples per second, for each channel, in all sounds and music.
 pub const SAMPLE_RATE: u32 = 48000
 
 /// How many sounds a `Speaker` can play at once.
@@ -599,7 +610,7 @@ pub struct Playing {
 pub fn Speaker.open() -> Speaker needs { Sdl } fails { Error } {
     let device = Sdl.raw_open_speaker()
     if device == 0 { fail last_error() }
-    let s = Speaker { device, voices: [] }
+    let s = Speaker { device, voices: [], music: 0 }
     for _ in 0..VOICES {
         let voice = Sdl.raw_create_voice(device, SAMPLE_RATE.to_i32())
         if voice == 0 {
@@ -613,11 +624,12 @@ pub fn Speaker.open() -> Speaker needs { Sdl } fails { Error } {
 }
 
 /// A speaker that plays nothing.
-pub fn Speaker.silent() -> Speaker { Speaker { device: 0, voices: [] } }
+pub fn Speaker.silent() -> Speaker { Speaker { device: 0, voices: [], music: 0 } }
 
 /// Cuts off whatever still plays.
 pub fn Speaker.close(move s: Speaker) needs { Sdl } {
-    let Speaker { device, voices } = move s
+    let Speaker { device, voices, music } = move s
+    Sdl.raw_stop_music(music)
     for v in voices { Sdl.raw_destroy_voice(v) }
     if device != 0 { Sdl.raw_close_speaker(device) }
 }
@@ -643,4 +655,38 @@ pub fn Speaker.playing(s: Speaker) -> u64 needs { Sdl } {
     let count: u64 = 0
     for v in s.voices { if Sdl.raw_voice_queued(v) > 0 { count += 1 } }
     count
+}
+
+/// Repeats `samples` without a gap until `stop_music`, in place of any other music. They are copied.
+/// The next sample after the last is the first, so a piece that is to go round smoothly has to end
+/// the way it begins.
+pub fn Speaker.start_music(mut s: Speaker, samples: [f32], channels: Channels, playing: Playing) needs { Sdl } fails { Error } {
+    let count = channels.count()
+    if samples.is_empty() || samples.len() % count.to_u64() != 0 { fail Error { message: "music needs whole frames, and at least one" } }
+    s.stop_music()
+    if s.device == 0 { return }
+    s.music = Sdl.raw_start_music(s.device, samples, count, SAMPLE_RATE.to_i32(), playing.volume, playing.pitch)
+    if s.music == 0 { fail last_error() }
+}
+
+/// Changes the volume of the music that plays. To fade it out, call this every frame with less, and
+/// then `stop_music`.
+pub fn Speaker.set_music_volume(s: Speaker, volume: f32) needs { Sdl } fails { Error } {
+    if s.music != 0 { check(Sdl.raw_set_music_volume(s.music, volume))? }
+}
+
+pub fn Speaker.stop_music(mut s: Speaker) needs { Sdl } {
+    Sdl.raw_stop_music(s.music)
+    s.music = 0
+}
+
+/// The samples of a WAV file, given its contents, converted to `SAMPLE_RATE` and `channels`.
+/// `Speaker.play` takes `.Mono`.
+pub fn decode_wav(file: [u8], channels: Channels) -> Vec<f32> needs { Sdl } fails { Error } {
+    let count: i32 = 0
+    let decoded = Sdl.raw_decode_wav(file, channels.count(), SAMPLE_RATE.to_i32(), mut count)
+    if decoded == 0 { fail last_error() }
+    let samples = Vec.filled(count.to_u64(), 0.0f32)
+    Sdl.raw_take_samples(decoded, mut samples)
+    samples
 }

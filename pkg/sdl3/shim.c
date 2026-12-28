@@ -436,3 +436,83 @@ bool bsdl_play(uint64_t voice, const float *samples, size_t count, float volume,
            SDL_PutAudioStreamData(stream, samples, (int)(count * sizeof(float))) &&
            SDL_FlushAudioStream(stream);
 }
+
+/* Decodes a WAV file and converts it. Hand the result to bsdl_take_samples. 0 on failure. */
+uint64_t bsdl_decode_wav(const uint8_t *file, size_t size, int32_t channels, int32_t rate,
+                         int32_t *count) {
+    SDL_AudioSpec from, to = {.format = SDL_AUDIO_F32, .channels = channels, .freq = rate};
+    uint8_t *raw = NULL, *out = NULL;
+    uint32_t raw_size = 0;
+    int out_size = 0;
+    if (!SDL_LoadWAV_IO(SDL_IOFromConstMem(file, size), true, &from, &raw, &raw_size)) return 0;
+    bool ok = raw_size <= INT32_MAX
+                  ? SDL_ConvertAudioSamples(&from, raw, (int)raw_size, &to, &out, &out_size)
+                  : SDL_SetError("the sound is too long");
+    SDL_free(raw);
+    if (!ok) return 0;
+    *count = out_size / (int32_t)sizeof(float);
+    return (uint64_t)(uintptr_t)out;
+}
+
+/* Copies decoded samples out and frees them. */
+void bsdl_take_samples(uint64_t decoded, float *out, size_t count) {
+    float *samples = (float *)(uintptr_t)decoded;
+    if (count) memcpy(out, samples, count * sizeof(float));
+    SDL_free(samples);
+}
+
+typedef struct {
+    SDL_AudioStream *stream;
+    uint8_t *data;
+    size_t size;
+    size_t at;
+} bsdl_music;
+
+/* Runs on SDL's audio thread, with the stream locked. */
+static void SDLCALL bsdl_feed_music(void *userdata, SDL_AudioStream *stream, int needed, int total) {
+    bsdl_music *music = userdata;
+    (void)total;
+    while (needed > 0) {
+        size_t part = music->size - music->at;
+        if (part > (size_t)needed) part = (size_t)needed;
+        if (!SDL_PutAudioStreamData(stream, music->data + music->at, (int)part)) return;
+        music->at = (music->at + part) % music->size;
+        needed -= (int)part;
+    }
+}
+
+void bsdl_stop_music(uint64_t handle) {
+    bsdl_music *music = (bsdl_music *)(uintptr_t)handle;
+    if (!music) return;
+    if (music->stream) {
+        /* Waits for a call that is under way, so that nothing reads the data any more. */
+        SDL_SetAudioStreamGetCallback(music->stream, NULL, NULL);
+        SDL_DestroyAudioStream(music->stream);
+    }
+    SDL_free(music->data);
+    SDL_free(music);
+}
+
+/* Repeats a copy of the samples, which hold whole frames, until bsdl_stop_music. 0 on failure. */
+uint64_t bsdl_start_music(uint32_t device, const float *samples, size_t count, int32_t channels,
+                          int32_t rate, float volume, float pitch) {
+    SDL_AudioSpec spec = {.format = SDL_AUDIO_F32, .channels = channels, .freq = rate};
+    bsdl_music *music = SDL_calloc(1, sizeof(*music));
+    if (!music) return 0;
+    music->size = count * sizeof(float);
+    music->data = SDL_malloc(music->size);
+    music->stream = SDL_CreateAudioStream(&spec, &spec);
+    if (music->data) memcpy(music->data, samples, music->size);
+    if (!music->data || !music->stream || !SDL_SetAudioStreamGain(music->stream, volume) ||
+        !SDL_SetAudioStreamFrequencyRatio(music->stream, pitch) ||
+        !SDL_SetAudioStreamGetCallback(music->stream, bsdl_feed_music, music) ||
+        !SDL_BindAudioStream(device, music->stream)) {
+        bsdl_stop_music((uint64_t)(uintptr_t)music);
+        return 0;
+    }
+    return (uint64_t)(uintptr_t)music;
+}
+
+bool bsdl_set_music_volume(uint64_t handle, float volume) {
+    return SDL_SetAudioStreamGain(((bsdl_music *)(uintptr_t)handle)->stream, volume);
+}
