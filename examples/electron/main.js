@@ -7,7 +7,7 @@ exports.open = async () => {
     width: 1200,
     height: 800,
     // The page is see-through where the view is.
-    backgroundColor: '#00000000',
+    backgroundColor: '#1c1f2a',
     webPreferences: { preload: require.resolve('vein2d-electron/preload') },
   })
   attachViews(window, { folder: path.join(__dirname, '../../build/electron'), views: ['cards_view'] })
