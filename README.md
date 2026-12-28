@@ -28,6 +28,7 @@ blood run slime.main             # sprite-sheet animation from a PNG
 blood run text.main              # Japanese, emoji and a changing counter
 blood run panel.main             # a button, a switch and a gauge made of shapes and text
 blood run crowd.main             # 3600 cards to pan and zoom through
+blood run scroll.main            # a scrolling list in a rounded frame
 
 # Without waiting for the display, and with frame times printed at the end:
 blood build sprites.main -o build/sprites && ./build/sprites 100000 600
@@ -44,6 +45,8 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
 - Shapes, text and up to 16 textures share one draw call. Beyond 16, sprites that are drawn one after
   another should use the same few textures.
 - Move the world with a `Camera`, which changes one node.
+- `Node.clip` hides what children show outside a rounded rectangle. Clips don't add draw calls, and
+  only what crosses an edge is cut pixel by pixel. Rows of a long list should have an `extent`.
 - To keep text sharp while zooming, call `Font.sharpen` after `Scene.draw`. It redraws only the
   letters in sight, and spreads many of them over a few frames.
 
@@ -54,6 +57,7 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
 - With vsync on, SDL's Metal backend sometimes doesn't wait for the display (a plain C program does
   the same). `vein2d.sdl.Window` caps the frame rate itself; the `triangle` example, which uses
   `sdl3` alone, doesn't.
+- Clips are rectangles and rounded rectangles; a picture can't be a mask.
 - A group's alpha multiplies into each sprite, so overlapping sprites in a faded group show through
   each other.
 - Shapes are rectangles, rounded rectangles, circles and lines. There are no ellipses, polygons,

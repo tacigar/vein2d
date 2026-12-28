@@ -1,0 +1,105 @@
+/// Scroll the list with the wheel or two fingers, and click a row to select it. An optional argument
+/// stops after that many frames.
+namespace scroll
+
+priv const ROWS: u64 = 1000
+priv const ROW_HEIGHT: f32 = 44.0
+priv const WIDTH: f32 = 360.0
+priv const HEIGHT: f32 = 300.0
+
+priv const PLAIN: vein2d.Color = vein2d.Color { r: 0.17, g: 0.17, b: 0.22 }
+priv const STRIPE: vein2d.Color = vein2d.Color { r: 0.21, g: 0.21, b: 0.27 }
+priv const SELECTED: vein2d.Color = vein2d.Color { r: 0.93, g: 0.27, b: 0.33 }
+
+priv fn row_color(i: u64) -> vein2d.Color { if i % 2 == 0 { PLAIN } else { STRIPE } }
+
+priv fn set_fill(mut scene: vein2d.Scene, row: vein2d.NodeId, fill: vein2d.Color) {
+    if !scene.contains(row) { return }
+    scene.update(row) { mut n =>
+        if n.shape is .Some(shape) { n.shape = .Some(vein2d.Shape { fill, ..shape }) }
+    }
+}
+
+priv fn run(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let window = vein2d.sdl.Window.open("vein2d: scroll", 600, 400, .Linear)?
+    defer vein2d.sdl.Window.close(move window)
+    let font = vein2d.text.Font.system(18.0, window.pixel_density())?
+    defer vein2d.text.Font.close(move font, mut window.renderer)
+
+    let scene = vein2d.Scene.new()
+    let frame = scene.add(scene.root(), vein2d.Node {
+        shape: .Some(vein2d.Shape { width: WIDTH, height: HEIGHT, radius: 24.0, anchor_x: 0.0, anchor_y: 0.0, fill: PLAIN })
+        clip: .Some(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, w: WIDTH, h: HEIGHT }, radius: 24.0 })
+    })
+    let content = scene.add(frame, vein2d.Node {})
+    let rows: Vec<vein2d.NodeId> = []
+    for i in 0..ROWS {
+        let row = scene.add(content, vein2d.Node {
+            y: i.to_f32() * ROW_HEIGHT
+            extent: .Some(vein2d.Rect { x: 0.0, y: 0.0, w: WIDTH, h: ROW_HEIGHT })
+            shape: .Some(vein2d.Shape { width: WIDTH, height: ROW_HEIGHT, anchor_x: 0.0, anchor_y: 0.0, fill: row_color(i) })
+        })
+        let text = font.label(mut window.renderer, "${i + 1} 行目", .{})?
+        let _ = scene.add(row, vein2d.Node { x: 24.0, y: ROW_HEIGHT / 2.0, touchable: false, label: .Some(vein2d.Label { anchor_y: 0.5, ..text }) })
+        rows.push(row)
+    }
+
+    let list = vein2d.DrawList.new()
+    // Starts partway into a row, so that the frame cuts rows at both ends.
+    let offset: f32 = ROW_HEIGHT / 2.0
+    let selected: Option<u64> = .None
+    let frames: u64 = 0
+    while frames < max_frames {
+        while sdl3.poll_event() is .Some(event) {
+            match event {
+                .Quit => return
+                .KeyDown { key } if key == sdl3.KEY_ESCAPE => return
+                .Wheel { y, .. } => offset = std.num.clamp(offset - y * 20.0, 0.0, ROWS.to_f32() * ROW_HEIGHT - HEIGHT)
+                .MouseDown { button, x, y } if button == sdl3.BUTTON_LEFT => {
+                    if scene.hit(x, y) is .Some(hit) && (try rows.index_of(hit)) is .Ok(i) {
+                        if selected is .Some(old) { set_fill(mut scene, rows[old], row_color(old)) }
+                        set_fill(mut scene, rows[i], SELECTED)
+                        selected = .Some(i)
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (width, height) = window.size()?
+        scene.update(frame) { mut n =>
+            n.x = (width - WIDTH) / 2.0
+            n.y = (height - HEIGHT) / 2.0
+        }
+        scene.update(content) { mut n => n.y = -offset }
+        list.clear()
+        scene.draw(mut list)
+        let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.12 }, list)?
+        frames += 1
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sdl3.Sdl, coretext.CoreText } {
+        let args = std.os.args()
+        let max_frames = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { std.u64.MAX }
+        if max_frames == 0 {
+            std.sys.Stdio.eprintln("usage: scroll [FRAMES]")
+            return 2
+        }
+        try {
+            run(max_frames)?
+            0
+        } catch {
+            sdl3.Error { message } => {
+                std.sys.Stdio.eprintln("SDL: $message")
+                1
+            }
+            coretext.Error.BadFont | coretext.Error.Failed => {
+                std.sys.Stdio.eprintln("CoreText couldn't make the text")
+                1
+            }
+        }
+    }
+}
