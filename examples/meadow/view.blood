@@ -1,0 +1,162 @@
+/// What the game looks like.
+namespace meadow
+
+priv const GRASS: vein2d.Color = vein2d.Color { r: 0.42, g: 0.67, b: 0.36 }
+priv const GRASS_DARK: vein2d.Color = vein2d.Color { r: 0.39, g: 0.635, b: 0.34 }
+priv const SAND: vein2d.Color = vein2d.Color { r: 0.83, g: 0.78, b: 0.56 }
+priv const WATER: vein2d.Color = vein2d.Color { r: 0.3, g: 0.6, b: 0.8 }
+priv const TRUNK: vein2d.Color = vein2d.Color { r: 0.42, g: 0.3, b: 0.22 }
+priv const LEAVES: vein2d.Color = vein2d.Color { r: 0.17, g: 0.43, b: 0.27 }
+priv const LEAVES_LIT: vein2d.Color = vein2d.Color { r: 0.24, g: 0.53, b: 0.31 }
+priv const DROP: vein2d.Color = vein2d.Color { r: 0.72, g: 0.93, b: 1.0 }
+priv const SHADOW: vein2d.Color = vein2d.Color { r: 0.0, g: 0.08, b: 0.05, a: 0.3 }
+
+/// Seconds for one hop while walking, and how high it goes.
+priv const HOP: f32 = 0.42
+priv const HOP_HEIGHT: f32 = 16.0
+/// The slime's pixels are this many points wide.
+priv const PIXEL: f32 = 3.0
+
+/// The nodes that change while playing.
+pub struct View {
+    /// Holds everything the camera moves over.
+    world: vein2d.NodeId
+    /// One group per row of tiles, so that whatever stands further down covers what is behind it.
+    priv rows: Vec<vein2d.NodeId>
+    /// The row that the slime is in.
+    priv row: u64
+    priv slime: vein2d.NodeId
+    priv body: vein2d.NodeId
+    priv drops: Vec<vein2d.NodeId>
+    priv sheet: vein2d.Texture
+    /// How far through a hop the slime is, from 0 to 1.
+    priv hop: f32
+}
+
+/// A group for what belongs to one row. The whole row is skipped while it is off the screen, so
+/// nothing in it may reach further than its extent.
+priv fn add_row(mut scene: vein2d.Scene, parent: vein2d.NodeId, w: World, row: u64) -> vein2d.NodeId {
+    let extent = vein2d.Rect { x: -TILE, y: (row.to_f32() - 1.5) * TILE, w: w.area().w + TILE * 2.0, h: TILE * 3.0 }
+    scene.add(parent, vein2d.Node { extent: .Some(extent) })
+}
+
+/// One square per tile of the kind, `more` points larger on each side so that neighbours melt into
+/// one another.
+priv fn add_ground(mut scene: vein2d.Scene, parent: vein2d.NodeId, w: World, more: f32, color: vein2d.Color, wanted: |u64, u64| -> bool) {
+    for row in 0..w.rows {
+        let group = add_row(mut scene, parent, w, row)
+        for column in 0..w.columns {
+            if !wanted(column, row) { continue }
+            let _ = scene.add(group, vein2d.Node {
+                x: (column.to_f32() + 0.5) * TILE
+                y: (row.to_f32() + 0.5) * TILE
+                shape: .Some(vein2d.Shape { width: TILE + more * 2.0, height: TILE + more * 2.0, radius: more * 1.6, fill: color })
+            })
+        }
+    }
+}
+
+priv fn shadow(width: f32) -> vein2d.Node {
+    vein2d.Node { shape: .Some(vein2d.Shape { width, height: width * 0.36, radius: width * 0.18, fill: SHADOW, blur: 3.0 }) }
+}
+
+/// Trees differ a little in size and in place, each always in the same way.
+priv fn add_tree(mut scene: vein2d.Scene, group: vein2d.NodeId, column: u64, row: u64) {
+    let odd = ((column * 7 + row * 13) % 5).to_f32() / 4.0
+    let size = 0.88 + odd * 0.24
+    let tree = scene.add(group, vein2d.Node {
+        x: (column.to_f32() + 0.42 + odd * 0.16) * TILE
+        y: (row.to_f32() + 0.8) * TILE
+        scale_x: size
+        scale_y: size
+    })
+    let _ = scene.add(tree, shadow(50.0))
+    let _ = scene.add(tree, vein2d.Node { shape: .Some(vein2d.Shape { width: 10.0, height: 24.0, radius: 3.0, fill: TRUNK, anchor_y: 0.9 }) })
+    for (x, y, radius, color) in [(-12.0f32, -26.0f32, 17.0f32, LEAVES), (12.0, -26.0, 17.0, LEAVES), (0.0, -38.0, 21.0, LEAVES), (-4.0, -43.0, 13.0, LEAVES_LIT)] {
+        let _ = scene.add(tree, vein2d.Node { x, y, shape: .Some(vein2d.Shape.circle(radius, color)) })
+    }
+}
+
+/// Builds the whole meadow. `sheet` holds four pictures of the slime side by side.
+pub fn View.new(mut scene: vein2d.Scene, w: World, sheet: vein2d.Texture) -> View {
+    let world = scene.add(scene.root(), vein2d.Node {})
+    let area = w.area()
+    let _ = scene.add(world, vein2d.Node { shape: .Some(vein2d.Shape { width: area.w, height: area.h, anchor_x: 0.0, anchor_y: 0.0, fill: GRASS }) })
+    add_ground(mut scene, world, w, 0.0, GRASS_DARK) { column, row => (column + row) % 2 == 0 }
+    add_ground(mut scene, world, w, 9.0, SAND) { column, row => w.tile(column, row) == .Water }
+    add_ground(mut scene, world, w, 3.0, WATER) { column, row => w.tile(column, row) == .Water }
+
+    let rows: Vec<vein2d.NodeId> = []
+    for row in 0..w.rows {
+        let group = add_row(mut scene, world, w, row)
+        rows.push(group)
+        for column in 0..w.columns {
+            if w.tile(column, row) == .Tree { add_tree(mut scene, group, column, row) }
+        }
+    }
+    let drops: Vec<vein2d.NodeId> = []
+    for d in w.drops {
+        let drop = scene.add(rows[(d.y / TILE).to_u64()], vein2d.Node { x: d.x, y: d.y })
+        let _ = scene.add(drop, shadow(20.0))
+        let _ = scene.add(drop, vein2d.Node { y: -14.0, shape: .Some(vein2d.Shape { border: 2.0, border_color: WATER, ..vein2d.Shape.circle(9.0, DROP) }) })
+        let _ = scene.add(drop, vein2d.Node { x: -3.0, y: -17.0, shape: .Some(vein2d.Shape.circle(2.5, vein2d.Color {})) })
+        drops.push(drop)
+    }
+    let row = (w.slime.y / TILE).to_u64()
+    let slime = scene.add(rows[row], vein2d.Node { x: w.slime.x, y: w.slime.y })
+    let _ = scene.add(slime, shadow(40.0))
+    let body = scene.add(slime, vein2d.Node { scale_x: PIXEL, scale_y: PIXEL })
+    let v = View { world, rows, row, slime, body, drops, sheet, hop: 0.0 }
+    v.show_slime(mut scene, w, false, 0.0)
+    v
+}
+
+/// How high the slime is, from 0 to 1, and which picture to show, at `t` from 0 to 1 through a hop.
+priv fn pose(t: f32) -> (f32, u64) {
+    if t < 0.12 { return (0.0, 1) }
+    let air = (t - 0.12) / 0.88
+    let height = 4.0 * air * (1.0 - air)
+    (height, if height > 0.7 { 3 } else { 2 })
+}
+
+/// Puts the slime where it is in `w`. A hop that has begun goes on to its end.
+pub fn View.show_slime(mut v: View, mut scene: vein2d.Scene, w: World, walks: bool, seconds: f32) {
+    if walks || v.hop > 0.0 {
+        v.hop += seconds / HOP
+        if v.hop >= 1.0 { v.hop = if walks { v.hop - std.f32.floor(v.hop) } else { 0.0 } }
+    }
+    let (height, picture): (f32, u64) = if walks || v.hop > 0.0 { pose(v.hop) } else { (0.0, 0) }
+    let row = (w.slime.y / TILE).to_u64()
+    if row != v.row {
+        // A row is never inside the slime, so this can't fail.
+        scene.move_to(v.slime, v.rows[row]) catch { vein2d.Cycle {} => return }
+        v.row = row
+    }
+    scene.update(v.slime) { mut n =>
+        n.x = w.slime.x
+        n.y = w.slime.y
+    }
+    let width = v.sheet.width / 4.0
+    let cut = vein2d.Rect { x: picture.to_f32() * width, y: 0.0, w: width, h: v.sheet.height }
+    scene.update(v.body) { mut n =>
+        n.y = 4.0 - height * HOP_HEIGHT
+        n.sprite = .Some(vein2d.Sprite { anchor_y: 1.0, ..v.sheet.part(cut) })
+    }
+}
+
+/// Lets a gathered drop swell and fade.
+pub fn View.gather(v: View, scene: vein2d.Scene, mut motions: vein2d.Motions, drop: u64) {
+    let node = v.drops[drop]
+    if !scene.contains(node) { return }
+    motions.scale_to(scene, node, 1.8, .{ seconds: 0.35 })
+    motions.animate(scene, node, .Alpha, 0.0, .{ seconds: 0.35 })
+}
+
+/// Brings all drops back.
+pub fn View.restart(v: View, scene: vein2d.Scene, mut motions: vein2d.Motions) {
+    for node in v.drops {
+        if !scene.contains(node) { continue }
+        motions.scale_to(scene, node, 1.0, .{ seconds: 0.5 })
+        motions.animate(scene, node, .Alpha, 1.0, .{ seconds: 0.5 })
+    }
+}
