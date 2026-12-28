@@ -452,7 +452,16 @@ pub linear struct Window {
 
 /// Opens a resizable window of `width` by `height` points.
 pub fn Window.open(title: str, width: i32, height: i32, filter: sdl3.Filter) -> Window needs { sdl3.Sdl } fails { sdl3.Error } {
-    let window = sdl3.Window.open(title, width, height)?
+    start(sdl3.Window.open(title, width, height)?, filter)?
+}
+
+/// Draws inside an `NSView` of another program, such as Electron: see `sdl3.Window.open_in`.
+/// `vein2d.electron` finds the view and brings the events.
+pub fn Window.open_in(view: u64, filter: sdl3.Filter) -> Window needs { sdl3.Sdl } fails { sdl3.Error } {
+    start(sdl3.Window.open_in(view)?, filter)?
+}
+
+priv fn start(move window: sdl3.Window, filter: sdl3.Filter) -> Window needs { sdl3.Sdl } fails { sdl3.Error } {
     errdefer sdl3.Window.close(move window)
     let device = sdl3.Device.open(false)?
     device.claim_window(window) catch { e => {
