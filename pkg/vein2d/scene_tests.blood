@@ -44,13 +44,13 @@ test "alpha multiplies down the tree and invisible groups hide everything below"
     assert s.node(child).visible
 }
 
-test "parents draw behind children, and move_to brings a node to the front" {
+test "parents draw behind children, and bring_to_front reorders siblings" {
     let s = Scene.new()
     let a = s.add(s.root(), Node { sprite: mark(0) })
     let _ = s.add(s.root(), Node { sprite: mark(1) })
     let _ = s.add(a, Node { sprite: mark(2) })
     assert order(s) == [0, 2, 1]
-    s.move_to(a, s.root())?
+    s.bring_to_front(a)
     assert order(s) == [1, 0, 2]
 }
 
@@ -106,4 +106,54 @@ test "redrawing a scene doesn't allocate" {
     s.draw(mut list)
     redraw(s, mut list)
     assert list.len() == 50
+}
+
+test "hit finds the frontmost sprite, the same one that draws on top" {
+    let s = Scene.new()
+    let back = s.add(s.root(), Node { x: 10.0, y: 10.0, sprite: mark(0) })
+    let front = s.add(s.root(), Node { x: 11.0, y: 10.0, sprite: mark(1) })
+    let child = s.add(back, Node { sprite: mark(2) })
+    assert s.hit(9.5, 10.0) == .Some(child)
+    assert s.hit(10.5, 10.0) == .Some(front)
+    assert s.hit(50.0, 50.0) == .None
+    s.bring_to_front(back)
+    assert s.hit(10.5, 10.0) == .Some(child)
+    s.remove(child)
+    assert s.hit(10.5, 10.0) == .Some(back)
+}
+
+test "hit follows rotation and scale" {
+    let s = Scene.new()
+    let long = Sprite { texture: TextureId { index: 0 }, width: 20.0, height: 2.0 }
+    let group = s.add(s.root(), Node { x: 50.0, y: 50.0, rotation: std.f32.HALF_PI, scale_x: 2.0 })
+    let bar = s.add(group, Node { sprite: .Some(long) })
+    // Turned upright and stretched to 40 long.
+    assert s.hit(50.0, 68.0) == .Some(bar)
+    assert s.hit(68.0, 50.0) == .None
+    let .Some((x, y)) = s.to_local(bar, 50.0, 60.0) else { fail NotFound {} }
+    assert close(x, 5.0) && close(y, 0.0)
+}
+
+test "hit skips nodes that are hidden, faded out, flat or not touchable" {
+    let s = Scene.new()
+    let group = s.add(s.root(), Node {})
+    let child = s.add(group, Node { sprite: mark(0) })
+    assert s.hit(0.0, 0.0) == .Some(child)
+    s.update(group) { mut n => n.touchable = false }
+    assert s.hit(0.0, 0.0) == .None && order(s) == [0]
+    s.update(group) { mut n =>
+        n.touchable = true
+        n.visible = false
+    }
+    assert s.hit(0.0, 0.0) == .None
+    s.update(group) { mut n =>
+        n.visible = true
+        n.alpha = 0.0
+    }
+    assert s.hit(0.0, 0.0) == .None
+    s.update(group) { mut n =>
+        n.alpha = 1.0
+        n.scale_x = 0.0
+    }
+    assert s.hit(0.0, 0.0) == .None
 }

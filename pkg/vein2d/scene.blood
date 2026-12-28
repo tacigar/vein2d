@@ -24,6 +24,8 @@ pub struct Node {
     /// each other.
     alpha: f32 = 1.0
     visible: bool = true
+    /// Whether `Scene.hit` can find this node or anything below it.
+    touchable: bool = true
     /// Drawn behind the node's children.
     sprite: Option<Sprite> = .None
 }
@@ -97,7 +99,7 @@ priv fn Scene.detach(mut s: Scene, id: NodeId) {
 }
 
 /// Moves `id`, with everything below it, in front of `parent`'s other children. Its own position
-/// doesn't change, so it can jump on screen. With its current parent, this brings it to the front.
+/// doesn't change, so it can jump on screen.
 /// Fails, changing nothing, if `parent` is `id` or below it.
 pub fn Scene.move_to(mut s: Scene, id: NodeId, parent: NodeId) fails { Cycle } requires s.contains(id) && s.contains(parent) {
     if s.is_within(parent, id) { fail Cycle {} }
@@ -108,6 +110,15 @@ pub fn Scene.move_to(mut s: Scene, id: NodeId, parent: NodeId) fails { Cycle } r
     let at = s.index(id)
     let moved = s.entries.values_mut()
     moved[at].parent = .Some(parent)
+}
+
+/// Draws `id`, with everything below it, over its parent's other children.
+pub fn Scene.bring_to_front(mut s: Scene, id: NodeId) requires s.contains(id) {
+    let .Some(parent) = s.parent(id) else { return }
+    s.detach(id)
+    let at = s.index(parent)
+    let entries = s.entries.values_mut()
+    entries[at].children.push(id)
 }
 
 /// Whether `id` is `ancestor` or somewhere below it.
@@ -152,6 +163,31 @@ pub fn Scene.world_transform(s: Scene, id: NodeId) -> Transform requires s.conta
         above = s.parent(parent)
     }
     t
+}
+
+/// From the scene's coordinates, such as the mouse position, to the node's own. `.None` if the
+/// node is scaled to nothing.
+pub fn Scene.to_local(s: Scene, id: NodeId, x: f32, y: f32) -> Option<(f32, f32)> requires s.contains(id) {
+    s.world_transform(id).unapply(x, y)
+}
+
+/// The frontmost node whose sprite covers `(x, y)` in the scene's coordinates. Skips what `draw`
+/// skips, and nodes that aren't touchable. To ask about a group, use `is_within` on the result.
+pub fn Scene.hit(s: Scene, x: f32, y: f32) -> Option<NodeId> { hit_below(s, s.root, Transform {}, x, y) }
+
+priv fn hit_below(s: Scene, id: NodeId, parent: Transform, x: f32, y: f32) -> Option<NodeId> {
+    let entry = s.entries.values_view()[s.index(id)]
+    if !entry.node.visible || !entry.node.touchable || entry.node.alpha <= 0.0 { return .None }
+    let t = entry.node.transform().within(parent)
+    // The reverse of the drawing order: the last child is in front, and the sprite behind them all.
+    for i in 0..entry.children.len() {
+        let child = entry.children[entry.children.len() - 1 - i]
+        if hit_below(s, child, t, x, y) is .Some(found) { return .Some(found) }
+    }
+    if entry.node.sprite is .Some(sprite) && t.unapply(x, y) is .Some(point) && sprite.covers(point.0, point.1) {
+        return .Some(id)
+    }
+    .None
 }
 
 /// Adds every visible sprite to `list`, parents behind children and earlier children behind later

@@ -45,6 +45,16 @@ pub fn Transform.apply(t: Transform, px: f32, py: f32) -> (f32, f32) {
     (t.a * px + t.c * py + t.x, t.b * px + t.d * py + t.y)
 }
 
+/// The point that `apply` would send to `(x, y)`. `.None` if the transform squashes everything flat,
+/// such as with a scale of 0.
+pub fn Transform.unapply(t: Transform, x: f32, y: f32) -> Option<(f32, f32)> {
+    let det = t.a * t.d - t.b * t.c
+    if det == 0.0 { return .None }
+    let dx = x - t.x
+    let dy = y - t.y
+    .Some(((t.d * dx - t.c * dy) / det, (t.a * dy - t.b * dx) / det))
+}
+
 /// A textured rectangle, before it is placed by a `Transform`.
 @derive(Copy, Eq, Show)
 pub struct Sprite {
@@ -58,6 +68,14 @@ pub struct Sprite {
     uv: Rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
     /// Multiplies the texture's color.
     tint: Color = Color {}
+}
+
+/// Whether the sprite's rectangle covers `(x, y)`, in the coordinates of the node that shows it.
+/// Transparent pixels count.
+pub fn Sprite.covers(s: Sprite, x: f32, y: f32) -> bool {
+    let across = x / s.width + s.anchor_x
+    let down = y / s.height + s.anchor_y
+    across >= 0.0 && across < 1.0 && down >= 0.0 && down < 1.0
 }
 
 /// Consecutive instances that share a texture, drawn with one call.

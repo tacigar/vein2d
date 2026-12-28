@@ -58,3 +58,11 @@ test "refilling a cleared list doesn't allocate" {
     refill(mut l)
     assert l.len() == 100 && l.batches().len() == 1
 }
+
+test "unapply undoes apply, and refuses a flat transform" {
+    let t = Transform.from_parts(10.0, -20.0, 0.7, 2.0, -0.5)
+    let (x, y) = t.apply(3.0, 4.0)
+    let .Some((px, py)) = t.unapply(x, y) else { fail std.NotFound {} }
+    assert near(px, 3.0) && near(py, 4.0)
+    assert Transform.from_parts(0.0, 0.0, 0.0, 0.0, 1.0).unapply(1.0, 1.0) is .None
+}
