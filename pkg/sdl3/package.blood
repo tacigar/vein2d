@@ -6,9 +6,10 @@ Package {
     ffi: Ffi {
         symbols: ["SDL_*", "bsdl_*"]
         macos: Link {
-            c_sources: ["shim.c"]
+            c_sources: ["shim.c", "embed.m"]
             c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror", "-I/opt/homebrew/include"]
             libs: ["SDL3"]
+            frameworks: ["Cocoa", "QuartzCore"]
             ld_flags: ["-L/opt/homebrew/lib"]
         }
     }

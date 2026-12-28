@@ -2,7 +2,7 @@
 ///
 /// Owned SDL objects are `linear`: the compiler refuses a program that forgets to release one.
 /// Every function needs `Sdl`, which the root supplies with `provide { sdl3.Sdl }`. SDL requires
-/// windows and events to stay on the main thread.
+/// windows and events to stay on the main thread, except for windows made by `Window.open_in`.
 namespace sdl3
 
 /// The message from `SDL_GetError`.
@@ -152,17 +152,18 @@ pub extern service Sdl {
     priv fn raw_set_music_volume(music: u64, volume: f32) -> bool = "bsdl_set_music_volume"
 
     priv fn raw_create_window(title: std.ffi.CStr, w: i32, h: i32, flags: u64) -> Option<Window> = "SDL_CreateWindow"
-    priv fn raw_destroy_window(w: u64) = "SDL_DestroyWindow"
+    priv fn raw_destroy_window(w: u64) = "bsdl_destroy_window"
 
     priv fn raw_refresh_rate(w: Window) -> f32 = "bsdl_refresh_rate"
     priv fn raw_pixel_density(w: Window) -> f32 = "SDL_GetWindowPixelDensity"
-    priv fn raw_window_size(w: Window, mut width: i32, mut height: i32) -> bool = "SDL_GetWindowSize"
+    priv fn raw_window_size(w: Window, mut width: i32, mut height: i32) -> bool = "bsdl_window_size"
 
     priv fn raw_create_device(formats: u32, debug: bool, driver: Option<std.ffi.CStr>) -> Option<Device> = "SDL_CreateGPUDevice"
     priv fn raw_destroy_device(d: u64) = "SDL_DestroyGPUDevice"
     priv fn raw_wait_idle(d: Device) -> bool = "SDL_WaitForGPUIdle"
-    priv fn raw_claim_window(d: Device, w: Window) -> bool = "SDL_ClaimWindowForGPUDevice"
-    priv fn raw_release_window(d: Device, w: Window) = "SDL_ReleaseWindowFromGPUDevice"
+    priv fn raw_open_window_in(view: u64) -> Option<Window> = "bsdl_open_window_in"
+    priv fn raw_claim_window(d: Device, w: Window) -> bool = "bsdl_claim_window"
+    priv fn raw_release_window(d: Device, w: Window) = "bsdl_release_window"
     priv fn raw_set_swapchain(d: Device, w: Window, composition: u32, present_mode: u32) -> bool = "SDL_SetGPUSwapchainParameters"
     priv fn raw_window_format(d: Device, w: Window) -> u32 = "SDL_GetGPUSwapchainTextureFormat"
 
@@ -259,6 +260,16 @@ pub fn Window.open(title: str, width: i32, height: i32) -> Window needs { Sdl } 
         Sdl.raw_create_window(text, width, height, WINDOW_RESIZABLE | WINDOW_HIGH_PIXEL_DENSITY)
     }
     created(move handle)?
+}
+
+/// Draws inside an `NSView` of another program, given as the address of the view, and fills it as it
+/// changes size. Needs no `init`, and may be used from one thread of its own while the program's main
+/// thread runs its event loop: the main thread must not wait for that thread without letting its
+/// queue run. Events stay with the program, so don't poll
+/// any: `Window.size` throws SDL's away.
+pub fn Window.open_in(view: u64) -> Window needs { Sdl } fails { Error } {
+    if view == 0 { fail Error { message: "there is no view to draw in" } }
+    created(Sdl.raw_open_window_in(view))?
 }
 
 pub fn Window.close(move w: Window) needs { Sdl } {
