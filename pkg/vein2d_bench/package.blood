@@ -1,0 +1,6 @@
+/// Measures `vein2d`. A package of its own, because benchmarks need access to the machine that
+/// projects using `vein2d` from elsewhere don't grant it.
+Package {
+    name: "vein2d.bench"
+    deps: [Dep { name: "vein2d" }]
+}
