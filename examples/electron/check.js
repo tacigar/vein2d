@@ -16,6 +16,9 @@ app.whenReady().then(async () => {
   const { error } = console
   console.error = (...all) => { errors.push(all.join(' ')); error(...all) }
   const window = await open()
+  // Someone at the computer can reach the window too, and would spoil the results.
+  let touched = false
+  window.webContents.on('input-event', (_, event) => { if (['mouseWheel', 'mouseDown', 'gesturePinchBegin'].includes(event.type)) touched = true })
   const js = code => window.webContents.executeJavaScript(code)
   const zoom = async () => Number(await js('document.getElementById("zoom").textContent'))
   const size = () => js('document.getElementById("size").textContent')
@@ -67,6 +70,7 @@ app.whenReady().then(async () => {
   check('the view comes back after a reload', await zoom() > 0, `${await zoom()}%`)
   picture('6-reloaded')
   check('nothing complained', errors.length === 0)
+  if (touched) console.log('The mouse was used over the window meanwhile, so failures may mean nothing: run it again.')
   window.close()
   process.exitCode = failed ? 1 : 0
   app.exit(failed ? 1 : 0)
