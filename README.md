@@ -29,6 +29,7 @@ blood run text.main              # Japanese, emoji and a changing counter
 blood run panel.main             # a button, a switch and a gauge made of shapes and text
 blood run crowd.main             # 3600 cards to pan and zoom through
 blood run scroll.main            # a scrolling list in a rounded frame
+blood run graph.main             # boxes to drag, joined by curves
 
 # Without waiting for the display, and with frame times printed at the end:
 blood build sprites.main -o build/sprites && ./build/sprites 100000 600
@@ -49,6 +50,8 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
   only what crosses an edge is cut pixel by pixel. Rows of a long list should have an `extent`.
 - Groups that fade as one share pictures: 3600 of them side by side take two draw calls. Each level of
   such groups inside one another adds a pass, and their area is drawn twice.
+- A curve takes an instance for each short piece, from 2 to 128 depending on how large it is on
+  screen. Pieces out of sight are left out.
 - To keep text sharp while zooming, call `Font.sharpen` after `Scene.draw`. It redraws only the
   letters in sight, and spreads many of them over a few frames.
 
@@ -63,8 +66,9 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
 - A group's alpha multiplies into each sprite, so overlapping sprites in a faded group show through
   each other. Set `Node.fade_as_one` to fade the group like one picture; it needs
   `DrawList.set_bounds`.
-- Shapes are rectangles, rounded rectangles, circles and lines. There are no ellipses, polygons,
-  curves or gradients. Shapes can be blurred, for shadows and glows; pictures and text can't.
+- Shapes are rectangles, rounded rectangles, circles, lines and curves. There are no ellipses or
+  polygons, curves can't be dashed, and gradients are straight, between two colors, and not for
+  blurred shapes or curves. Shapes can be blurred, for shadows and glows; pictures and text can't.
 - Each wrapped line of a right-to-left paragraph takes its direction from its own first letter.
 - Glyphs stay in memory until their font is closed.
 - Enlarged text is sharp only if `Font.sharpen` runs every frame, and up to lines of about 512

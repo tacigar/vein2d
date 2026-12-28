@@ -1,0 +1,124 @@
+/// Drag the boxes; the curves between them follow. An optional argument stops after that many frames.
+namespace graph
+
+priv const WIDTH: f32 = 130.0
+priv const HEIGHT: f32 = 56.0
+
+/// A box: where it is, its label and its color.
+priv struct Box { x: f32, y: f32, name: str, color: vein2d.Color }
+
+priv fn boxes() -> Vec<Box> {
+    [
+        Box { x: 110.0, y: 200.0, name: "入力", color: vein2d.Color { r: 0.95, g: 0.35, b: 0.4 } },
+        Box { x: 350.0, y: 90.0, name: "形をそろえる", color: vein2d.Color { r: 0.55, g: 0.4, b: 0.95 } },
+        Box { x: 350.0, y: 310.0, name: "数える", color: vein2d.Color { r: 0.25, g: 0.55, b: 0.95 } },
+        Box { x: 590.0, y: 200.0, name: "まとめる", color: vein2d.Color { r: 0.2, g: 0.7, b: 0.55 } },
+    ]
+}
+
+/// Which box leads to which.
+priv const LINKS: [(u64, u64); 4] = [(0, 1), (0, 2), (1, 3), (2, 3)]
+
+priv fn link(scene: vein2d.Scene, from: vein2d.NodeId, to: vein2d.NodeId) -> Option<vein2d.Curve> {
+    if !scene.contains(from) || !scene.contains(to) { return .None }
+    let a = scene.node(from)
+    let b = scene.node(to)
+    .Some(vein2d.Curve.link((a.x + WIDTH / 2.0, a.y), (b.x - WIDTH / 2.0, b.y), 3.0, vein2d.Color { r: 0.6, g: 0.62, b: 0.7 }))
+}
+
+priv fn run(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let window = vein2d.sdl.Window.open("vein2d: graph", 700, 400, .Linear)?
+    defer vein2d.sdl.Window.close(move window)
+    let font = vein2d.text.Font.system(17.0, window.pixel_density())?
+    defer vein2d.text.Font.close(move font, mut window.renderer)
+
+    let scene = vein2d.Scene.new()
+    let root = scene.root()
+    // First, and so behind the boxes.
+    let curves = [scene.add(root, vein2d.Node { touchable: false }) for _ in LINKS]
+    let nodes: Vec<vein2d.NodeId> = []
+    for b in boxes() {
+        let dark = vein2d.Color { r: b.color.r * 0.5, g: b.color.g * 0.5, b: b.color.b * 0.6 }
+        let node = scene.add(root, vein2d.Node {
+            x: b.x
+            y: b.y
+            shape: .Some(vein2d.Shape {
+                width: WIDTH
+                height: HEIGHT
+                radius: 12.0
+                fill: b.color
+                gradient: .Some(vein2d.Gradient { to: dark, angle: std.f32.PI / 3.0 })
+                border: 1.5
+                border_color: vein2d.Color { a: 0.35 }
+            })
+        })
+        let text = font.label(mut window.renderer, b.name, .{})?
+        let _ = scene.add(node, vein2d.Node { touchable: false, label: .Some(vein2d.Label { anchor_x: 0.5, anchor_y: 0.5, ..text }) })
+        nodes.push(node)
+    }
+
+    let list = vein2d.DrawList.new()
+    // The box being dragged, and where on it the mouse holds it.
+    let held: Option<(vein2d.NodeId, f32, f32)> = .None
+    let frames: u64 = 0
+    while frames < max_frames {
+        while sdl3.poll_event() is .Some(event) {
+            match event {
+                .Quit => return
+                .KeyDown { key } if key == sdl3.KEY_ESCAPE => return
+                .MouseDown { button, x, y } if button == sdl3.BUTTON_LEFT => {
+                    if scene.hit(x, y) is .Some(id) && scene.contains(id) {
+                        let n = scene.node(id)
+                        held = .Some((id, x - n.x, y - n.y))
+                    }
+                }
+                .MouseUp { button, .. } if button == sdl3.BUTTON_LEFT => held = .None
+                .MouseMove { x, y } => {
+                    if held is .Some((id, dx, dy)) && scene.contains(id) {
+                        scene.update(id) { mut n =>
+                            n.x = x - dx
+                            n.y = y - dy
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for i in 0..curves.len() {
+            let curve = link(scene, nodes[LINKS[i].0], nodes[LINKS[i].1])
+            if scene.contains(curves[i]) { scene.update(curves[i]) { mut n => n.curve = curve } }
+        }
+        let (width, height) = window.size()?
+        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: width, h: height }))
+        list.clear()
+        scene.draw(mut list)
+        let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.12 }, list)?
+        frames += 1
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sdl3.Sdl, coretext.CoreText } {
+        let args = std.os.args()
+        let max_frames = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { std.u64.MAX }
+        if max_frames == 0 {
+            std.sys.Stdio.eprintln("usage: graph [FRAMES]")
+            return 2
+        }
+        try {
+            run(max_frames)?
+            0
+        } catch {
+            sdl3.Error { message } => {
+                std.sys.Stdio.eprintln("SDL: $message")
+                1
+            }
+            coretext.Error.BadFont | coretext.Error.Failed => {
+                std.sys.Stdio.eprintln("CoreText couldn't make the text")
+                1
+            }
+        }
+    }
+}
