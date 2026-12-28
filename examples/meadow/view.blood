@@ -163,7 +163,7 @@ pub fn View.show_slime(mut v: View, mut scene: vein2d.Scene, w: World, walks: bo
     let row = (w.slime.y / TILE).to_u64()
     if row != v.row {
         // A row is never inside the slime, so this can't fail.
-        scene.move_to(v.slime, v.rows[row]) catch { vein2d.Cycle {} => return false }
+        scene.set_parent(v.slime, v.rows[row]) catch { vein2d.Cycle {} => return false }
         v.row = row
     }
     scene.update(v.slime) { mut n =>

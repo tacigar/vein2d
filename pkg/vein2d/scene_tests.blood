@@ -61,7 +61,7 @@ test "moving a node takes everything below it to the new parent" {
     let right = s.add(s.root(), Node { x: 20.0 })
     let arm = s.add(left, Node { x: 1.0 })
     let hand = s.add(arm, Node { x: 1.0 })
-    s.move_to(arm, right)?
+    s.set_parent(arm, right)?
     assert s.children(left).is_empty() && s.children(right) == [arm]
     assert s.parent(arm) == .Some(right) && s.is_within(hand, right)
     assert close(s.world_transform(hand).x, 22.0)
@@ -71,9 +71,9 @@ test "a node can't move inside itself" {
     let s = Scene.new()
     let arm = s.add(s.root(), Node {})
     let hand = s.add(arm, Node {})
-    assert (try s.move_to(arm, hand)) is .Err(_)
-    assert (try s.move_to(arm, arm)) is .Err(_)
-    assert (try s.move_to(s.root(), hand)) is .Err(_)
+    assert (try s.set_parent(arm, hand)) is .Err(_)
+    assert (try s.set_parent(arm, arm)) is .Err(_)
+    assert (try s.set_parent(s.root(), hand)) is .Err(_)
     assert s.parent(arm) == .Some(s.root()) && s.children(arm) == [hand]
 }
 

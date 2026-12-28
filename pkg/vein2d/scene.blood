@@ -134,7 +134,7 @@ priv fn Scene.detach(mut s: Scene, id: NodeId) {
 /// Moves `id`, with everything below it, in front of `parent`'s other children. Its own position
 /// doesn't change, so it can jump on screen.
 /// Fails, changing nothing, if `parent` is `id` or below it.
-pub fn Scene.move_to(mut s: Scene, id: NodeId, parent: NodeId) fails { Cycle } requires s.contains(id) && s.contains(parent) {
+pub fn Scene.set_parent(mut s: Scene, id: NodeId, parent: NodeId) fails { Cycle } requires s.contains(id) && s.contains(parent) {
     if s.is_within(parent, id) { fail Cycle {} }
     s.detach(id)
     let to = s.index(parent)
