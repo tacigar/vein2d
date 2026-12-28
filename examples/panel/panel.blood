@@ -1,0 +1,110 @@
+/// The panel's nodes and how they answer the mouse. It needs no window, so tests can drive it.
+namespace panel
+
+priv const GAUGE_WIDTH: f32 = 320.0
+priv const STEPS: u64 = 10
+
+priv const ACCENT: vein2d.Color = vein2d.Color { r: 0.93, g: 0.27, b: 0.33 }
+priv const SURFACE: vein2d.Color = vein2d.Color { r: 0.17, g: 0.17, b: 0.22 }
+priv const EDGE: vein2d.Color = vein2d.Color { r: 0.32, g: 0.32, b: 0.4 }
+
+/// Text made before the panel, because it needs the window's renderer.
+pub struct Labels { button: vein2d.Label, switch: vein2d.Label }
+
+pub struct Panel {
+    scene: vein2d.Scene
+    button: vein2d.NodeId
+    switch: vein2d.NodeId
+    /// Where the caller puts text for the current level.
+    readout: vein2d.NodeId
+    priv knob: vein2d.NodeId
+    priv bar: vein2d.NodeId
+    level: u64
+    /// Whether the gauge drains by itself.
+    draining: bool
+    /// How much of the gauge is shown, from 0 to 1. It eases toward `level`.
+    priv shown: f32
+    priv pressed: bool
+}
+
+pub fn Panel.new(move labels: Labels) -> Panel {
+    let scene = vein2d.Scene.new()
+    let root = scene.root()
+    let card = scene.add(root, vein2d.Node {
+        shape: .Some(vein2d.Shape { width: 420.0, height: 300.0, radius: 24.0, fill: SURFACE, border: 1.0, border_color: EDGE })
+    })
+    let gauge = scene.add(card, vein2d.Node {
+        x: -GAUGE_WIDTH / 2.0
+        y: -60.0
+        shape: .Some(vein2d.Shape { width: GAUGE_WIDTH, height: 18.0, radius: 9.0, anchor_x: 0.0, fill: vein2d.Color { r: 0.1, g: 0.1, b: 0.14 } })
+    })
+    let bar = scene.add(gauge, vein2d.Node {})
+    let readout = scene.add(card, vein2d.Node { x: -GAUGE_WIDTH / 2.0, y: -115.0 })
+    let _ = scene.add(card, vein2d.Node.line(-160.0, -20.0, 160.0, -20.0, 1.0, EDGE))
+
+    let button = scene.add(card, vein2d.Node {
+        x: -80.0
+        y: 65.0
+        shape: .Some(vein2d.Shape { width: 160.0, height: 56.0, radius: 28.0, fill: ACCENT })
+        label: .Some(vein2d.Label { anchor_x: 0.5, anchor_y: 0.5, ..labels.button })
+    })
+    let switch = scene.add(card, vein2d.Node {
+        x: 100.0
+        y: 50.0
+        shape: .Some(vein2d.Shape { width: 64.0, height: 34.0, radius: 17.0, fill: EDGE })
+    })
+    let knob = scene.add(switch, vein2d.Node { x: -15.0, shape: .Some(vein2d.Shape.circle(13.0, vein2d.Color {})) })
+    let _ = scene.add(card, vein2d.Node {
+        x: 100.0
+        y: 90.0
+        label: .Some(vein2d.Label { anchor_x: 0.5, anchor_y: 0.5, ..labels.switch })
+    })
+    Panel { scene, button, switch, readout, knob, bar, level: 3, draining: false, shown: 0.0, pressed: false }
+}
+
+/// Whether `(x, y)` is on `control` or something in it.
+priv fn is_on(p: Panel, x: f32, y: f32, control: vein2d.NodeId) -> bool {
+    match p.scene.hit(x, y) {
+        .Some(id) => p.scene.is_within(id, control)
+        .None => false
+    }
+}
+
+pub fn Panel.press(mut p: Panel, x: f32, y: f32) {
+    if is_on(p, x, y, p.button) {
+        p.pressed = true
+        p.level = if p.level < STEPS { p.level + 1 } else { 0 }
+    } else if is_on(p, x, y, p.switch) {
+        p.draining = !p.draining
+    }
+}
+
+pub fn Panel.release(mut p: Panel) { p.pressed = false }
+
+/// Moves everything toward its target. `width` and `height` are the window's size.
+pub fn Panel.step(mut p: Panel, seconds: f32, width: f32, height: f32) {
+    p.scene.update(p.scene.root()) { mut n =>
+        n.x = width / 2.0
+        n.y = height / 2.0
+    }
+    if p.draining && p.level > 0 && p.shown <= p.level.to_f32() / STEPS.to_f32() + 0.005 { p.level -= 1 }
+
+    let ease = std.num.min(seconds * 10.0, 1.0)
+    let shown = p.shown + (p.level.to_f32() / STEPS.to_f32() - p.shown) * ease
+    p.shown = shown
+    p.scene.update(p.bar) { mut n =>
+        n.shape = .Some(vein2d.Shape { width: GAUGE_WIDTH * shown, height: 18.0, radius: 9.0, anchor_x: 0.0, fill: ACCENT })
+    }
+
+    let knob_x: f32 = if p.draining { 15.0 } else { -15.0 }
+    p.scene.update(p.knob) { mut n => n.x += (knob_x - n.x) * ease }
+    let track = if p.draining { ACCENT } else { EDGE }
+    p.scene.update(p.switch) { mut n =>
+        if n.shape is .Some(shape) { n.shape = .Some(vein2d.Shape { fill: track, ..shape }) }
+    }
+    let size: f32 = if p.pressed { 0.94 } else { 1.0 }
+    p.scene.update(p.button) { mut n =>
+        n.scale_x += (size - n.scale_x) * ease
+        n.scale_y = n.scale_x
+    }
+}

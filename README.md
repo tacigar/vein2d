@@ -26,6 +26,7 @@ blood run orbits.main            # planets and moons in a scene tree
 blood run drag.main              # cards to pick up with the mouse
 blood run slime.main             # sprite-sheet animation from a PNG
 blood run text.main              # Japanese, emoji and a changing counter
+blood run panel.main             # a button, a switch and a gauge made of shapes and text
 
 # Without waiting for the display, and with frame times printed at the end:
 blood build sprites.main -o build/sprites && ./build/sprites 100000 600
@@ -33,11 +34,14 @@ blood build sprites.main -o build/sprites && ./build/sprites 100000 600
 
 ## Known gaps
 
-- `Scene.hit` tests sprite rectangles, so the transparent corners of a round sprite count.
+- `Scene.hit` tests sprites by their rectangle, so the transparent corners of a round one count.
+  Shapes are tested by their outline.
 - With vsync on, SDL's Metal backend sometimes doesn't wait for the display (a plain C program does
   the same). `vein2d.sdl.Window` caps the frame rate itself; the `triangle` example, which uses
   `sdl3` alone, doesn't.
 - A group's alpha multiplies into each sprite, so overlapping sprites in a faded group show through
   each other.
+- Shapes are rectangles, rounded rectangles, circles and lines. There are no ellipses, polygons,
+  curves or gradients.
 - Text doesn't wrap by itself, and glyphs stay in memory until their font is closed.
 - Text is sharp at the size its font was opened with; scaling a node up blurs it.

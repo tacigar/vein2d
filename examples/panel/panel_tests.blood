@@ -1,0 +1,28 @@
+namespace panel
+
+priv fn panel() -> Panel {
+    let blank = vein2d.Label { parts: [], width: 40.0, height: 10.0 }
+    let p = Panel.new(Labels { button: blank.clone(), switch: blank })
+    p.step(0.0, 600.0, 400.0)
+    p
+}
+
+test "pressing the button raises the level and wraps around, and its cut-off corners don't count" {
+    let p = panel()
+    p.press(220.0, 265.0)
+    assert p.level == 4
+    p.press(142.0, 239.0)
+    assert p.level == 4
+    for _ in 0..7 { p.press(220.0, 265.0) }
+    assert p.level == 0
+}
+
+test "the switch answers on its knob too, and drains the gauge" {
+    let p = panel()
+    p.press(385.0, 250.0)
+    assert p.draining && p.level == 3
+    for _ in 0..600 { p.step(0.016, 600.0, 400.0) }
+    assert p.level == 0 && p.shown < 0.01
+    p.press(415.0, 250.0)
+    assert !p.draining
+}

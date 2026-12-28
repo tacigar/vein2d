@@ -1,0 +1,72 @@
+/// Click the button to fill the gauge, and the switch to drain it. An optional argument stops after
+/// that many frames.
+namespace panel
+
+/// Hands waiting events to the panel. Returns false once the user asks to quit.
+priv fn handle_events(mut p: Panel) -> bool needs { sdl3.Sdl } {
+    while sdl3.poll_event() is .Some(event) {
+        match event {
+            .Quit => return false
+            .KeyDown { key } if key == sdl3.KEY_ESCAPE => return false
+            .MouseDown { button, x, y } if button == sdl3.BUTTON_LEFT => p.press(x, y)
+            .MouseUp { button, .. } if button == sdl3.BUTTON_LEFT => p.release()
+            _ => {}
+        }
+    }
+    true
+}
+
+priv fn run(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let window = vein2d.sdl.Window.open("vein2d: panel", 600, 400, .Linear)?
+    defer vein2d.sdl.Window.close(move window)
+    let font = vein2d.text.Font.system(20.0, window.pixel_density())?
+    defer vein2d.text.Font.close(move font, mut window.renderer)
+
+    let panel = Panel.new(Labels {
+        button: font.label(mut window.renderer, "献血する", .{})?
+        switch: font.label(mut window.renderer, "使う", .{})?
+    })
+    let list = vein2d.DrawList.new()
+    let previous = sdl3.ticks_ns()
+    let frames: u64 = 0
+    while frames < max_frames && handle_events(mut panel) {
+        let now = sdl3.ticks_ns()
+        let seconds = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
+        previous = now
+        let (width, height) = window.size()?
+        panel.step(seconds, width, height)
+        let readout = font.label(mut window.renderer, "🩸 残量 ${panel.level * 10}%", .{})?
+        panel.scene.update(panel.readout) { mut n => n.label = .Some(readout.clone()) }
+
+        list.clear()
+        panel.scene.draw(mut list)
+        let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.12 }, list)?
+        frames += 1
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sdl3.Sdl, coretext.CoreText } {
+        let args = std.os.args()
+        let max_frames = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { std.u64.MAX }
+        if max_frames == 0 {
+            std.sys.Stdio.eprintln("usage: panel [FRAMES]")
+            return 2
+        }
+        try {
+            run(max_frames)?
+            0
+        } catch {
+            sdl3.Error { message } => {
+                std.sys.Stdio.eprintln("SDL: $message")
+                1
+            }
+            coretext.Error.BadFont | coretext.Error.Failed => {
+                std.sys.Stdio.eprintln("CoreText couldn't make the text")
+                1
+            }
+        }
+    }
+}
