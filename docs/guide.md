@@ -1,0 +1,268 @@
+# vein2d の使い方
+
+窓を開いて四角を1つ出すところから始めて、文字、クリック、アニメーション、カメラ、画像まで、1つのプログラムに少しずつ足していきます。完成したものは [`examples/first`](../examples/first/main.blood) にあります。
+
+vein2d はまだ実験段階です。macOS（Apple Silicon）だけで動き、書き方も変わることがあります。
+
+## 準備
+
+```sh
+brew install sdl3
+export PATH="$HOME/.blood/bin:$PATH"   # blood が見つからないとき
+blood run panel.main                   # 窓が開けば準備完了。Escape で終わります
+```
+
+このリポジトリの中に、自分のパッケージを1つ作ります。ここでは名前を `my` とします。
+
+1. `examples/my/package.blood` を作ります。
+
+   ```blood
+   Package {
+       name: "my"
+       entry: "my.main"
+       deps: [
+           Dep { name: "coretext", allow_ffi: true },
+           Dep { name: "image", source: .Blood },
+           Dep { name: "sdl3", allow_ffi: true },
+           Dep { name: "vein2d" },
+           Dep { name: "vein2d.sdl", allow_ffi: true },
+           Dep { name: "vein2d.text", allow_ffi: true },
+       ]
+   }
+   ```
+
+2. `workspace.blood` の `members` に `"examples/my"` を足します。
+
+## 1. 窓を開いて四角を出す
+
+`examples/my/main.blood` に次を書いて、`blood run my.main` で動かします。
+
+```blood
+namespace my
+
+priv fn run() needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } fails { sdl3.Error, coretext.Error, image.Error, std.sys.IoError } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let window = vein2d.sdl.Window.open("はじめての vein2d", 800, 500, .Linear)?
+    defer vein2d.sdl.Window.close(move window)
+
+    let scene = vein2d.Scene.new()
+    let world = scene.add(scene.root(), vein2d.Node {})
+    let button = scene.add(world, vein2d.Node {
+        x: 400.0
+        y: 200.0
+        shape: .Some(vein2d.Shape {
+            width: 220.0
+            height: 80.0
+            radius: 16.0
+            fill: vein2d.Color { r: 0.9, g: 0.3, b: 0.35 }
+        })
+    })
+    // ① 準備
+
+    let list = vein2d.DrawList.new()
+    let mouse: (f32, f32) = (0.0, 0.0)
+    let previous = sdl3.ticks_ns()
+    loop {
+        while sdl3.poll_event() is .Some(event) {
+            match event {
+                .Quit => return
+                .KeyDown { key } if key == sdl3.KEY_ESCAPE => return
+                .MouseMove { x, y } => mouse = (x, y)
+                // ② 入力
+                _ => {}
+            }
+        }
+        let now = sdl3.ticks_ns()
+        let seconds = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
+        previous = now
+        // ③ 毎コマ
+
+        let (width, height) = window.size()?
+        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: width, h: height }))
+        list.clear()
+        scene.draw(mut list)
+        // ④ 描く直前
+        let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.12 }, list)?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sdl3.Sdl, coretext.CoreText } {
+        try {
+            run()?
+            0
+        } catch {
+            sdl3.Error { message } => {
+                std.sys.Stdio.eprintln("SDL: $message")
+                1
+            }
+            _ => {
+                std.sys.Stdio.eprintln("文字か画像を用意できませんでした")
+                1
+            }
+        }
+    }
+}
+```
+
+流れは次の3段階です。
+
+1. **シーン**（`Scene`）に、出したいもの（`Node`）を置きます。
+2. 毎コマ、`scene.draw` がシーンを**描画リスト**（`DrawList`）に変えます。
+3. `window.draw` がリストをまとめてGPUに渡します。
+
+座標の単位はポイントで、左上が原点、右と下が正の向きです。ノードは木になっていて、親を動かす、回す、薄くすると、子にも効きます。後から足した子ほど手前に出ます。
+
+ノードを変えるときは `scene.update` を使います。変えなかった項目はそのままです。
+
+以下の節では、`// ①` から `// ④` の印の場所に、コードを足していきます。
+
+## 2. 文字を載せる
+
+フォントを開き、`label` で文字をラベルにして、ノードに付けます。
+
+```blood
+    // ① 準備
+    let font = vein2d.text.Font.system(22.0, window.pixel_density())?
+    defer vein2d.text.Font.close(move font, mut window.renderer)
+    let caption = font.label(mut window.renderer, "押してください", .{})?
+    let caption_node = scene.add(button, vein2d.Node {
+        touchable: false
+        label: .Some(vein2d.Label { anchor_x: 0.5, anchor_y: 0.5, ..caption })
+    })
+    let help = font.label(
+        mut window.renderer,
+        "長い文章は、wrapで指定した幅で折り返します。日本語とEnglishが混ざっていても大丈夫です。",
+        wrap: 360.0,
+        color: vein2d.Color { r: 0.7, g: 0.72, b: 0.8 },
+    )?
+    let _ = scene.add(world, vein2d.Node { x: 220.0, y: 290.0, label: .Some(help) })
+```
+
+- `anchor_x` と `anchor_y` は、ラベルのどこをノードの位置に合わせるかです。`0.5` で中央になります。
+- `touchable: false` のノードは、マウスに反応しません。文字の上を押しても、下の四角が反応します。
+- 縁取りは `outline: 3.0`、中央揃えは `align: .Center` を足します。
+
+## 3. クリックに答える
+
+`scene.hit` は、その位置で一番手前にあるノードを返します。
+
+```blood
+                // ② 入力
+                .MouseDown { button: pressed, x, y } if pressed == sdl3.BUTTON_LEFT => {
+                    if scene.hit(x, y) == .Some(button) {
+                        count += 1
+                        let text = font.label(mut window.renderer, "$count 回", .{})?
+                        scene.update(caption_node) { mut n =>
+                            n.label = .Some(vein2d.Label { anchor_x: 0.5, anchor_y: 0.5, ..text.clone() })
+                        }
+                    }
+                }
+```
+
+```blood
+    // ① 準備
+    let count: u64 = 0
+```
+
+当たり判定は形のとおりです。角丸の外側を押しても反応しません。
+
+## 4. 滑らかに動かす
+
+`Motions` は、ノードの位置、回転、拡大率、透明度を、時間をかけて変えます。
+
+```blood
+    // ① 準備
+    let motions = vein2d.Motions.new()
+```
+
+```blood
+        // ③ 毎コマ
+        let pointed = scene.hit(mouse.0, mouse.1) == .Some(button)
+        motions.scale_to(scene, button, if pointed { 1.15 } else { 1.0 }, .{ seconds: 0.2 })
+        motions.step(mut scene, seconds)
+```
+
+マウスを載せると、四角がふわっと大きくなります。毎コマ同じ行き先を渡しても、やり直しにはなりません。途中で行き先が変わると、今の速さのまま滑らかに向きを変えます。
+
+色など、ほかの値を動かすときは `Tween` を使い、`step` が返す値を自分で反映します。
+
+## 5. 広い世界を動き回る
+
+`Camera` は、世界を載せたノード1つを動かします。世界の中身がどれだけ多くても、動かす手間は同じです。
+
+```blood
+    // ① 準備
+    let camera = vein2d.Camera.new(0.25, 8.0)
+    let last_mouse: (f32, f32) = (0.0, 0.0)
+```
+
+```blood
+                // ② 入力
+                .MouseDown { button: pressed, .. } if pressed == sdl3.BUTTON_RIGHT => camera.hold()
+                .MouseUp { button: pressed, .. } if pressed == sdl3.BUTTON_RIGHT => camera.release()
+                .Wheel { y, .. } => camera.zoom(std.f32.exp(y * 0.1), mouse.0, mouse.1)
+                .Pinch { scale } => camera.zoom(scale, mouse.0, mouse.1)
+```
+
+```blood
+        // ③ 毎コマ
+        if camera.is_held() { camera.drag(mouse.0 - last_mouse.0, mouse.1 - last_mouse.1) }
+        last_mouse = mouse
+        camera.step(seconds)
+        scene.update(world) { mut n => camera.place(mut n) }
+```
+
+```blood
+        // ④ 描く直前
+        font.sharpen(mut window.renderer, mut list)?
+```
+
+右ボタンで世界をつかんで動かし、ホイールか2本指で拡大縮小します。`font.sharpen` は、拡大した文字を描き直して、くっきりさせます。
+
+メニューのように動かしたくないものは、`world` ではなく `scene.root()` の下に置きます。
+
+## 6. 画像を出す
+
+```blood
+    // ① 準備
+    let sheet = window.add_image(std.sys.Fs.read("examples/slime/slime.png")?)?
+    let slime = sheet.part(vein2d.Rect { x: 0.0, y: 0.0, w: sheet.width / 4.0, h: sheet.height })
+    let _ = scene.add(world, vein2d.Node { x: 120.0, y: 200.0, scale_x: 4.0, scale_y: 4.0, sprite: .Some(slime) })
+```
+
+`sheet.sprite()` なら画像全体、`sheet.part(...)` なら一部だけを出します。大きなドット絵をくっきり見せたいときは、窓を開くときの `.Linear` を `.Nearest` に変えます。
+
+## もっと表現する
+
+どれも `Node` か `Shape` の項目を足すだけです。
+
+| したいこと | 書き方 |
+|---|---|
+| 枠線 | `Shape { border: 2.0, border_color: ..., ... }` |
+| グラデーション | `Shape { gradient: .Some(vein2d.Gradient { to: ..., angle: 0.8 }), ... }` |
+| 影 | `blur: 10.0` を付けた黒い `Shape` を、先に（奥に）置く |
+| 円、直線 | `vein2d.Shape.circle(...)`、`vein2d.Node.line(...)` |
+| 曲線でつなぐ | `Node { curve: .Some(vein2d.Curve.link(始点, 終点, 太さ, 色)) }` |
+| 枠の中だけ見せる | `Node { clip: .Some(vein2d.Clip { rect: ..., radius: 12.0 }) }` |
+| 重なったものを1枚の絵として薄くする | `Node { alpha: 0.5, fade_as_one: true }` |
+
+## 速く保つには
+
+- ものがたくさんある世界では、まとまりごとに親ノードを作り、`extent` に全体を囲む四角を入れます。画面の外にあるまとまりは、まるごと飛ばされます。
+- ラベルを作るのは、文字が変わったときだけにします。
+- 動かないものは、毎コマ `scene.update` する必要はありません。
+
+詳しくは README の「Drawing fast」と「Known gaps」にあります。
+
+## 次に見る例
+
+| 例 | 見どころ |
+|---|---|
+| `panel` | ボタン、スイッチ、ゲージ |
+| `drag`、`graph` | つかんで動かす、線でつなぐ |
+| `scroll` | 1000行の一覧を枠の中でスクロール |
+| `shuffle` | たくさんのものを並び替える |
+| `slime` | 画像のコマ送り |
+| `crowd` | 3600枚のカードを動き回る |

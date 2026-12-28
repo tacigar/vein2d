@@ -15,10 +15,16 @@ early experimental stage.
 
 macOS 15+ on Apple Silicon, Blood 0.0.25, Xcode Command Line Tools and `brew install sdl3`.
 
+## Learn it
+
+[docs/guide.md](docs/guide.md) (in Japanese) builds one program step by step: shapes, text, clicks,
+motion, a camera and pictures.
+
 ## Try it
 
 ```sh
 blood test                       # includes an offscreen GPU rendering test
+blood run first.main             # the finished program of the guide
 blood run triangle.main          # Escape quits
 blood run triangle.main -- 60    # stops after 60 frames
 blood run sprites.main           # 10000 bouncing sprites

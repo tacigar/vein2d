@@ -1,0 +1,105 @@
+/// The finished program of docs/guide.md.
+namespace first
+
+priv fn run() needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } fails { sdl3.Error, coretext.Error, image.Error, std.sys.IoError } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let window = vein2d.sdl.Window.open("はじめての vein2d", 800, 500, .Linear)?
+    defer vein2d.sdl.Window.close(move window)
+
+    let scene = vein2d.Scene.new()
+    let world = scene.add(scene.root(), vein2d.Node {})
+    let button = scene.add(world, vein2d.Node {
+        x: 400.0
+        y: 200.0
+        shape: .Some(vein2d.Shape {
+            width: 220.0
+            height: 80.0
+            radius: 16.0
+            fill: vein2d.Color { r: 0.9, g: 0.3, b: 0.35 }
+        })
+    })
+    let font = vein2d.text.Font.system(22.0, window.pixel_density())?
+    defer vein2d.text.Font.close(move font, mut window.renderer)
+    let caption = font.label(mut window.renderer, "押してください", .{})?
+    let caption_node = scene.add(button, vein2d.Node {
+        touchable: false
+        label: .Some(vein2d.Label { anchor_x: 0.5, anchor_y: 0.5, ..caption })
+    })
+    let help = font.label(
+        mut window.renderer,
+        "長い文章は、wrapで指定した幅で折り返します。日本語とEnglishが混ざっていても大丈夫です。",
+        wrap: 360.0,
+        color: vein2d.Color { r: 0.7, g: 0.72, b: 0.8 },
+    )?
+    let _ = scene.add(world, vein2d.Node { x: 220.0, y: 290.0, label: .Some(help) })
+    let count: u64 = 0
+    let motions = vein2d.Motions.new()
+    let camera = vein2d.Camera.new(0.25, 8.0)
+    let last_mouse: (f32, f32) = (0.0, 0.0)
+    let sheet = window.add_image(std.sys.Fs.read("examples/slime/slime.png")?)?
+    let slime = sheet.part(vein2d.Rect { x: 0.0, y: 0.0, w: sheet.width / 4.0, h: sheet.height })
+    let _ = scene.add(world, vein2d.Node { x: 120.0, y: 200.0, scale_x: 4.0, scale_y: 4.0, sprite: .Some(slime) })
+
+    let list = vein2d.DrawList.new()
+    let mouse: (f32, f32) = (0.0, 0.0)
+    let previous = sdl3.ticks_ns()
+    loop {
+        while sdl3.poll_event() is .Some(event) {
+            match event {
+                .Quit => return
+                .KeyDown { key } if key == sdl3.KEY_ESCAPE => return
+                .MouseMove { x, y } => mouse = (x, y)
+                .MouseDown { button: pressed, x, y } if pressed == sdl3.BUTTON_LEFT => {
+                    if scene.hit(x, y) == .Some(button) {
+                        count += 1
+                        let text = font.label(mut window.renderer, "$count 回", .{})?
+                        scene.update(caption_node) { mut n =>
+                            n.label = .Some(vein2d.Label { anchor_x: 0.5, anchor_y: 0.5, ..text.clone() })
+                        }
+                    }
+                }
+                .MouseDown { button: pressed, .. } if pressed == sdl3.BUTTON_RIGHT => camera.hold()
+                .MouseUp { button: pressed, .. } if pressed == sdl3.BUTTON_RIGHT => camera.release()
+                .Wheel { y, .. } => camera.zoom(std.f32.exp(y * 0.1), mouse.0, mouse.1)
+                .Pinch { scale } => camera.zoom(scale, mouse.0, mouse.1)
+                _ => {}
+            }
+        }
+        let now = sdl3.ticks_ns()
+        let seconds = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
+        previous = now
+        let pointed = scene.hit(mouse.0, mouse.1) == .Some(button)
+        motions.scale_to(scene, button, if pointed { 1.15 } else { 1.0 }, .{ seconds: 0.2 })
+        motions.step(mut scene, seconds)
+        if camera.is_held() { camera.drag(mouse.0 - last_mouse.0, mouse.1 - last_mouse.1) }
+        last_mouse = mouse
+        camera.step(seconds)
+        scene.update(world) { mut n => camera.place(mut n) }
+
+        let (width, height) = window.size()?
+        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: width, h: height }))
+        list.clear()
+        scene.draw(mut list)
+        font.sharpen(mut window.renderer, mut list)?
+        let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.12 }, list)?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sdl3.Sdl, coretext.CoreText } {
+        try {
+            run()?
+            0
+        } catch {
+            sdl3.Error { message } => {
+                std.sys.Stdio.eprintln("SDL: $message")
+                1
+            }
+            _ => {
+                std.sys.Stdio.eprintln("文字か画像を用意できませんでした")
+                1
+            }
+        }
+    }
+}
