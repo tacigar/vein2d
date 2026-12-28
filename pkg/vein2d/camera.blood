@@ -3,7 +3,7 @@ namespace vein2d
 
 /// Where a world is on the screen: a point `p` of the world shows at `p * scale + (x, y)`. Give it
 /// to the node that holds the world with `place`, and keep menus and the like in another node.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct Camera {
     x: f32 = 0.0
     y: f32 = 0.0
@@ -13,6 +13,19 @@ pub struct Camera {
     /// How much of its speed a released drag loses, per second: it falls to a third in
     /// `1 / friction` seconds.
     friction: f32 = 5.0
+    /// The part of the world that the screen may show. The camera doesn't go beyond it, and keeps it
+    /// in the middle while it is smaller than the screen. Needs `resize`.
+    limits: Option<Rect> = .None
+    /// Whether a drag may pull the world a little beyond `limits`, from where it springs back.
+    elastic: bool = true
+    /// How many seconds `follow` stays behind.
+    lag: f32 = 0.15
+    /// The size of the screen, as `resize` told.
+    priv width: f32 = 0.0
+    priv height: f32 = 0.0
+    priv flight: Option<Flight> = .None
+    /// Where `follow` wants the middle of the screen, in the world.
+    priv followed: Option<(f32, f32)> = .None
     priv held: bool = false
     /// How far `drag` went since the last `step`.
     priv moved_x: f32 = 0.0
@@ -39,50 +52,184 @@ pub fn Camera.place(c: Camera, mut node: Node) {
 /// The point of the world that shows at `(x, y)` on the screen.
 pub fn Camera.to_world(c: Camera, x: f32, y: f32) -> (f32, f32) { ((x - c.x) / c.scale, (y - c.y) / c.scale) }
 
+/// Tells the size of the screen, in points. Everything that has to do with the screen's middle or its
+/// edges needs it. Call it before those, and again when the size changes, or simply every frame.
+pub fn Camera.resize(mut c: Camera, width: f32, height: f32) {
+    c.width = width
+    c.height = height
+}
+
+/// The point of the world in the middle of the screen.
+pub fn Camera.center(c: Camera) -> (f32, f32) { c.to_world(c.width / 2.0, c.height / 2.0) }
+
 /// Multiplies the scale by `factor`, within its limits, and keeps the world still under `(x, y)` on
 /// the screen, such as the mouse.
 pub fn Camera.zoom(mut c: Camera, factor: f32, x: f32, y: f32) {
+    c.flight = .None
     let (world_x, world_y) = c.to_world(x, y)
-    c.scale = std.num.max(std.num.min(c.scale * factor, c.max_scale), c.min_scale)
+    c.scale = c.allowed_scale(c.scale * factor)
     c.x = x - world_x * c.scale
     c.y = y - world_y * c.scale
+    if !c.held { c.keep_within() }
 }
 
-/// Shows `(x, y)` of the world in the middle of a `width` by `height` screen, and stops.
-pub fn Camera.look_at(mut c: Camera, x: f32, y: f32, width: f32, height: f32) {
-    c.x = width / 2.0 - x * c.scale
-    c.y = height / 2.0 - y * c.scale
+/// Shows `(x, y)` of the world in the middle of the screen, or as near to it as `limits` allow, and
+/// stops.
+pub fn Camera.look_at(mut c: Camera, x: f32, y: f32) {
+    c.stop()
+    c.x = c.width / 2.0 - x * c.scale
+    c.y = c.height / 2.0 - y * c.scale
+    c.keep_within()
+}
+
+/// Shows all of `world` in the middle of the screen, as large as the limits allow, with `padding`
+/// points left free on every side.
+pub fn Camera.fit(mut c: Camera, world: Rect, padding: f32) {
+    c.scale = c.fitting_scale(world, padding)
+    c.look_at(world.x + world.w / 2.0, world.y + world.h / 2.0)
+}
+
+/// Travels until `(x, y)` of the world is in the middle of the screen at `scale`, moving and zooming
+/// at once. Call it once per journey. Taking hold of the world or zooming ends the journey.
+pub fn Camera.go_to(mut c: Camera, x: f32, y: f32, scale: f32, timing: Timing) {
+    let (from_x, from_y) = c.center()
+    let from_scale = c.scale
+    // Where it would come to rest without the journey.
+    let goal = Camera { flight: .None, scale: c.allowed_scale(scale), ..c.clone() }
+    goal.look_at(x, y)
+    let (to_x, to_y) = goal.center()
+    let way = Tween.rest(0.0)
+    way.go(1.0, timing)
+    c.stop()
+    c.held = false
+    c.flight = .Some(Flight { from_x, from_y, from_scale, to_x, to_y, to_scale: goal.scale, way })
+    if !way.is_moving() { c.fly(0.0) }
+}
+
+/// Travels like `go_to` until the screen shows all of `world`, as after `fit`.
+pub fn Camera.go_to_fit(mut c: Camera, world: Rect, padding: f32, timing: Timing) {
+    c.go_to(world.x + world.w / 2.0, world.y + world.h / 2.0, c.fitting_scale(world, padding), timing)
+}
+
+/// Whether a journey that `go_to` began is still under way.
+pub fn Camera.is_traveling(c: Camera) -> bool { c.flight is .Some(_) }
+
+/// Goes after something that moves: call it every frame before `step`, with the place of the thing
+/// in the world. The camera stays about `lag` seconds behind. It waits while the world is held, and
+/// during a journey.
+pub fn Camera.follow(mut c: Camera, x: f32, y: f32) { c.followed = .Some((x, y)) }
+
+/// Stops gliding and traveling.
+pub fn Camera.stop(mut c: Camera) {
+    c.flight = .None
     c.speed_x = 0.0
     c.speed_y = 0.0
 }
 
-/// Shows all of `world` in the middle of a `width` by `height` screen, as large as the limits
-/// allow, with `padding` points left free on every side.
-pub fn Camera.fit(mut c: Camera, world: Rect, width: f32, height: f32, padding: f32) {
-    let across = std.num.max(width - padding * 2.0, 1.0) / std.num.max(world.w, 0.001)
-    let down = std.num.max(height - padding * 2.0, 1.0) / std.num.max(world.h, 0.001)
-    c.scale = std.num.max(std.num.min(std.num.min(across, down), c.max_scale), c.min_scale)
-    c.look_at(world.x + world.w / 2.0, world.y + world.h / 2.0, width, height)
+priv fn Camera.allowed_scale(c: Camera, scale: f32) -> f32 { std.num.max(std.num.min(scale, c.max_scale), c.min_scale) }
+
+priv fn Camera.fitting_scale(c: Camera, world: Rect, padding: f32) -> f32 {
+    let across = std.num.max(c.width - padding * 2.0, 1.0) / std.num.max(world.w, 0.001)
+    let down = std.num.max(c.height - padding * 2.0, 1.0) / std.num.max(world.h, 0.001)
+    c.allowed_scale(std.num.min(across, down))
+}
+
+/// The least and greatest `x`, then `y`, that `limits` allow.
+priv fn Camera.ranges(c: Camera) -> Option<((f32, f32), (f32, f32))> {
+    let .Some(r) = c.limits else { return .None }
+    if c.width <= 0.0 || c.height <= 0.0 { return .None }
+    .Some((range(r.x, r.w, c.scale, c.width), range(r.y, r.h, c.scale, c.height)))
+}
+
+priv fn range(start: f32, size: f32, scale: f32, screen: f32) -> (f32, f32) {
+    let most = -start * scale
+    let least = screen - (start + size) * scale
+    if least <= most { return (least, most) }
+    ((least + most) / 2.0, (least + most) / 2.0)
+}
+
+/// How far `at` is outside the range, negative below it.
+priv fn beyond(at: f32, allowed: (f32, f32)) -> f32 {
+    let (least, most) = allowed
+    if at < least { at - least } else if at > most { at - most } else { 0.0 }
+}
+
+priv fn Camera.keep_within(mut c: Camera) {
+    if c.ranges() is .Some((across, down)) {
+        c.x -= beyond(c.x, across)
+        c.y -= beyond(c.y, down)
+    }
+}
+
+/// A journey between two places, each given by the middle of the screen in the world.
+@derive(Copy, Eq, Show)
+priv struct Flight {
+    from_x: f32
+    from_y: f32
+    from_scale: f32
+    to_x: f32
+    to_y: f32
+    to_scale: f32
+    /// From 0 to 1.
+    way: Tween
+}
+
+/// Goes on with the journey.
+priv fn Camera.fly(mut c: Camera, seconds: f32) {
+    let .Some(f) = c.flight else { return }
+    let done = f.way.step(seconds)
+    // Zooming in by equal factors in equal times looks even.
+    c.scale = if f.way.is_moving() { f.from_scale * std.f32.pow(f.to_scale / f.from_scale, done) } else { f.to_scale }
+    // On the way in, the goal crosses the screen in a straight line to the middle; on the way out,
+    // the start leaves it likewise. The other way round, it would swing far to the side.
+    let share = if f.to_scale >= f.from_scale { 1.0 - f.from_scale / c.scale * (1.0 - done) } else { f.to_scale / c.scale * done }
+    let x = f.from_x + (f.to_x - f.from_x) * share
+    let y = f.from_y + (f.to_y - f.from_y) * share
+    c.x = c.width / 2.0 - x * c.scale
+    c.y = c.height / 2.0 - y * c.scale
+    c.flight = if f.way.is_moving() { .Some(f) } else { .None }
 }
 
 /// Takes hold of the world, as when the mouse goes down on it. It stops at once.
 pub fn Camera.hold(mut c: Camera) {
     c.held = true
-    c.speed_x = 0.0
-    c.speed_y = 0.0
+    c.stop()
     c.moved_x = 0.0
     c.moved_y = 0.0
 }
 
 pub fn Camera.is_held(c: Camera) -> bool { c.held }
 
+/// How far a pull by `d` moves something at `at`: less and less, the further outside the range.
+priv fn resisted(at: f32, d: f32, allowed: (f32, f32), screen: f32) -> f32 {
+    let before = beyond(at, allowed)
+    let after = beyond(at + d, allowed)
+    // Pulling back inside takes no extra strength.
+    if std.f32.abs(after) <= std.f32.abs(before) { return d }
+    let outside = after - (if before * after > 0.0 { before } else { 0.0 })
+    d - outside + outside / (1.0 + std.f32.abs(after) / (screen * STRETCH)) * 0.6
+}
+
+/// A pull this far outside, as a share of the screen, moves half as easily as one at the edge.
+priv const STRETCH: f32 = 0.08
+
 /// Moves the world by `(dx, dy)` points on the screen. Between `hold` and `release`, this also sets
 /// the speed at which it goes on afterwards.
 pub fn Camera.drag(mut c: Camera, dx: f32, dy: f32) {
+    c.flight = .None
+    let (from_x, from_y) = (c.x, c.y)
     c.x += dx
     c.y += dy
-    c.moved_x += dx
-    c.moved_y += dy
+    if c.ranges() is .Some((across, down)) {
+        if c.held && c.elastic {
+            c.x = from_x + resisted(from_x, dx, across, c.width)
+            c.y = from_y + resisted(from_y, dy, down, c.height)
+        } else {
+            c.keep_within()
+        }
+    }
+    c.moved_x += c.x - from_x
+    c.moved_y += c.y - from_y
 }
 
 /// Lets go. The world glides on and slows down.
@@ -96,18 +243,62 @@ pub fn Camera.step(mut c: Camera, seconds: f32) {
         let weight = 1.0 - std.f32.exp(-20.0 * seconds)
         c.speed_x += (c.moved_x / seconds - c.speed_x) * weight
         c.speed_y += (c.moved_y / seconds - c.speed_y) * weight
-    } else if std.f32.abs(c.speed_x) + std.f32.abs(c.speed_y) > STILL {
-        let kept = std.f32.exp(-c.friction * seconds)
-        // The distance covered while slowing down, which doesn't depend on the frame rate.
-        let glide = if c.friction > 0.0 { (1.0 - kept) / c.friction } else { seconds }
-        c.x += c.speed_x * glide
-        c.y += c.speed_y * glide
-        c.speed_x *= kept
-        c.speed_y *= kept
-    } else {
+    } else if c.flight is .Some(_) {
+        c.fly(seconds)
+    } else if c.followed is .Some((x, y)) {
         c.speed_x = 0.0
         c.speed_y = 0.0
+        let weight = if c.lag > 0.0 { 1.0 - std.f32.exp(-seconds / c.lag) } else { 1.0 }
+        c.x += (c.width / 2.0 - x * c.scale - c.x) * weight
+        c.y += (c.height / 2.0 - y * c.scale - c.y) * weight
+        c.keep_within()
+    } else {
+        c.coast(seconds)
     }
+    c.followed = .None
     c.moved_x = 0.0
     c.moved_y = 0.0
+}
+
+/// Glides on after a drag, and springs back from outside the limits.
+priv fn Camera.coast(mut c: Camera, seconds: f32) {
+    let ranges = c.ranges()
+    let (out_x, out_y) = if ranges is .Some((across, down)) && c.elastic { (beyond(c.x, across), beyond(c.y, down)) } else { (0.0f32, 0.0f32) }
+    if out_x == 0.0 && out_y == 0.0 && std.f32.abs(c.speed_x) + std.f32.abs(c.speed_y) <= STILL {
+        c.speed_x = 0.0
+        c.speed_y = 0.0
+    } else {
+        let (x, speed_x) = if out_x != 0.0 { spring(out_x, c.speed_x, seconds) } else { slide(c.speed_x, c.friction, seconds) }
+        let (y, speed_y) = if out_y != 0.0 { spring(out_y, c.speed_y, seconds) } else { slide(c.speed_y, c.friction, seconds) }
+        c.x += x
+        c.y += y
+        c.speed_x = speed_x
+        c.speed_y = speed_y
+    }
+    if ranges is .Some((across, down)) && !c.elastic {
+        // Nothing pushes on against the edge.
+        if beyond(c.x, across) != 0.0 { c.speed_x = 0.0 }
+        if beyond(c.y, down) != 0.0 { c.speed_y = 0.0 }
+        c.keep_within()
+    }
+}
+
+/// How far something at `speed` moves while friction slows it, and its speed then. Neither depends on
+/// the frame rate.
+priv fn slide(speed: f32, friction: f32, seconds: f32) -> (f32, f32) {
+    let kept = std.f32.exp(-friction * seconds)
+    (speed * (if friction > 0.0 { (1.0 - kept) / friction } else { seconds }), speed * kept)
+}
+
+/// How fast the spring pulls back: it is nearly there after 5 divided by this, in seconds.
+priv const STIFFNESS: f32 = 14.0
+
+/// As `slide`, for something `out` points away from where a spring pulls it, without swinging
+/// through to the other side.
+priv fn spring(out: f32, speed: f32, seconds: f32) -> (f32, f32) {
+    let rush = speed + STIFFNESS * out
+    let kept = std.f32.exp(-STIFFNESS * seconds)
+    let left = (out + rush * seconds) * kept
+    if std.f32.abs(left) < 0.1 && std.f32.abs(speed) <= STILL * 10.0 { return (-out, 0.0) }
+    (left - out, (speed - STIFFNESS * rush * seconds) * kept)
 }

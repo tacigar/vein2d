@@ -15,7 +15,8 @@ test "zooming keeps the point under the mouse still and respects the limits" {
 
 test "fit shows the whole world in the middle" {
     let c = Camera {}
-    c.fit(Rect { x: 100.0, y: 100.0, w: 200.0, h: 50.0 }, 500.0, 400.0, 50.0)
+    c.resize(500.0, 400.0)
+    c.fit(Rect { x: 100.0, y: 100.0, w: 200.0, h: 50.0 }, 50.0)
     assert about(c.scale, 2.0)
     let (left, top) = c.to_world(50.0, 200.0)
     assert about(left, 100.0) && about(top, 125.0)
@@ -61,4 +62,138 @@ test "holding still before letting go, or holding again, stops the glide" {
     c.release()
     c.step(0.016)
     assert c.x == 20.0 && !c.is_held()
+}
+
+/// A camera on a world from 0 to 1000 each way, on a screen of 400 by 300.
+priv fn limited(elastic: bool) -> Camera {
+    let c = Camera { limits: .Some(Rect { x: 0.0, y: 0.0, w: 1000.0, h: 1000.0 }), elastic }
+    c.resize(400.0, 300.0)
+    c
+}
+
+test "the camera stops at the edges of the world, and centers a small one" {
+    let c = limited(false)
+    c.hold()
+    c.drag(50.0, -5000.0)
+    assert c.x == 0.0 && c.y == -700.0
+    c.release()
+    c.look_at(990.0, 500.0)
+    assert c.x == -600.0 && c.y == -350.0
+    // At a quarter of its size, the world leaves 150 points free across and 50 down.
+    c.zoom(0.25, 0.0, 0.0)
+    assert about(c.x, 75.0) && about(c.y, 25.0)
+    // A glide ends at the edge.
+    let g = limited(false)
+    g.hold()
+    for _ in 0..10 {
+        g.drag(-55.0, 0.0)
+        g.step(0.016)
+    }
+    g.release()
+    for _ in 0..100 { g.step(0.016) }
+    assert g.x == -600.0 && g.speed_x == 0.0
+}
+
+/// Pulls the world out over its left edge, lets go, and returns how far out it was at first, after a
+/// tenth of a second and in the end.
+priv fn spring_back(seconds: f32) -> (f32, f32, f32) {
+    let c = limited(true)
+    c.hold()
+    for _ in 0..20 { c.drag(10.0, 0.0) }
+    // Rest the hand, so that it doesn't glide.
+    for _ in 0..200 { c.step(0.016) }
+    c.release()
+    let out = c.x
+    let elapsed: f32 = 0.0
+    while elapsed < 0.0999 {
+        c.step(seconds)
+        assert c.x >= 0.0 && c.x <= out
+        elapsed += seconds
+    }
+    let soon = c.x
+    for _ in 0..1000 { c.step(seconds) }
+    (out, soon, c.x)
+}
+
+test "a pull beyond the edge gets harder, and springs back alike at any frame rate" {
+    let (out, soon, rest) = spring_back(0.02)
+    assert out > 20.0 && out < 120.0 && soon > 1.0 && soon < out * 0.7 && rest == 0.0
+    let (_, smooth, _) = spring_back(0.0025)
+    assert std.f32.abs(soon - smooth) < 0.5
+    // Pulling back in moves the world with the hand right away.
+    let c = limited(true)
+    c.hold()
+    c.drag(100.0, 0.0)
+    let far = c.x
+    c.drag(-10.0, 0.0)
+    assert about(c.x, far - 10.0)
+}
+
+test "a glide into the edge swings out a little and comes back" {
+    let c = limited(true)
+    c.look_at(300.0, 500.0)
+    c.hold()
+    for _ in 0..5 {
+        c.drag(12.0, 0.0)
+        c.step(0.016)
+    }
+    c.release()
+    let furthest: f32 = -1000.0
+    for _ in 0..300 {
+        c.step(0.016)
+        furthest = std.num.max(furthest, c.x)
+    }
+    assert furthest > 1.0 && furthest < 60.0 && c.x == 0.0
+}
+
+test "a journey arrives exactly, and its goal never strays from the screen's middle on the way" {
+    for (from, to) in [(0.5f32, 8.0f32), (8.0, 0.5), (1.0, 1.0)] {
+        let c = Camera { scale: from }
+        c.resize(400.0, 300.0)
+        c.look_at(100.0, 100.0)
+        c.go_to(900.0, 300.0, to, .{ seconds: 1.0, ease: .InOut })
+        let (last, _) = c.center()
+        for _ in 0..70 {
+            c.step(1.0 / 64.0)
+            let (x, _) = c.center()
+            assert x >= last - 0.1 && x <= 900.1
+            last = x
+        }
+        let (x, y) = c.center()
+        assert about(x, 900.0) && about(y, 300.0) && c.scale == to && !c.is_traveling()
+    }
+}
+
+test "a journey ends within the limits, at once without time, and when the world is held" {
+    let c = limited(true)
+    c.go_to(0.0, 0.0, 2.0, .{ seconds: 0.5 })
+    for _ in 0..60 { c.step(0.016) }
+    assert c.x == 0.0 && c.y == 0.0 && c.scale == 2.0
+    c.go_to_fit(Rect { x: 400.0, y: 400.0, w: 100.0, h: 100.0 }, 50.0, .{ seconds: 0.0 })
+    assert !c.is_traveling() && about(c.scale, 2.0) && about(c.center().0, 450.0)
+    c.go_to(0.0, 0.0, 1.0, .{})
+    c.step(0.016)
+    c.hold()
+    let x = c.x
+    c.step(0.016)
+    assert !c.is_traveling() && c.x == x
+}
+
+test "following catches up smoothly, alike at any frame rate, and stops at the edge" {
+    let ends: Vec<f32> = []
+    for steps in [20u64, 160] {
+        let c = limited(true)
+        for _ in 0..steps {
+            c.follow(700.0, 500.0)
+            c.step(0.4 / steps.to_f32())
+        }
+        ends.push(c.x)
+        assert c.x < -400.0 && c.x > -500.0
+        for _ in 0..500 {
+            c.follow(990.0, 500.0)
+            c.step(0.016)
+        }
+        assert about(c.x, -600.0)
+    }
+    assert std.f32.abs(ends[0] - ends[1]) < 0.1
 }
