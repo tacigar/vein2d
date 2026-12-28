@@ -162,12 +162,12 @@ pub fn Window.set_vsync(w: Window, on: bool) needs { sdl3.Sdl } fails { sdl3.Err
     w.renderer.device.set_vsync(w.window, on)?
 }
 
-/// Shows one frame. Does nothing while the window has nothing to draw into, such as minimized.
-pub fn Window.draw(mut w: Window, clear: vein2d.Color, list: vein2d.DrawList) needs { sdl3.Sdl } fails { sdl3.Error } {
+/// Shows one frame. Returns false if the window had nothing to draw into, such as while minimized.
+pub fn Window.draw(mut w: Window, clear: vein2d.Color, list: vein2d.DrawList) -> bool needs { sdl3.Sdl } fails { sdl3.Error } {
     let (width, height) = w.size()?
     let commands = w.renderer.device.commands()?
     defer sdl3.Commands.submit(move commands)?
-    if commands.window_target(w.window)? is .Some(target) {
-        w.renderer.draw(commands, target, width, height, clear, list)?
-    }
+    let .Some(target) = commands.window_target(w.window)? else { return false }
+    w.renderer.draw(commands, target, width, height, clear, list)?
+    true
 }
