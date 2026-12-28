@@ -215,12 +215,26 @@ pub const KIND_BLURRED: u32 = 254
 /// One frame's sprites and shapes in back-to-front order. Reuse it with `clear` so that a steady
 /// scene stops allocating.
 pub struct DrawList {
-    /// Instances up to `used`, then room for more. Writing into room that is already there is much
-    /// faster than pushing each float.
+    /// The contents of the page that instances go to, number `current`. They are here and not in
+    /// `pages`, because reaching into there for each instance is measurably slower.
     priv data: Vec<f32>
     priv used: u64
     priv batches: Vec<Batch>
     priv textures: Vec<TextureId>
+    /// The last sprite's texture and its place in the last batch, or `NO_SLOT`. Letters mostly share
+    /// one, and looking for it each time was the slowest part of building a list.
+    priv last_texture: TextureId
+    priv last_slot: u32
+    priv current: u64
+    /// All pages, but the current one's contents are missing. Those from `page_count` on are left
+    /// over from earlier frames.
+    priv pages: Vec<Page>
+    priv page_count: u64
+    /// The page that layers at each depth go to, from depth 1 on.
+    priv page_at_depth: Vec<u64>
+    priv open: Vec<OpenLayer>
+    /// Around the instances of the innermost layer.
+    priv extent: Extent
     priv bounds: Option<Rect>
     /// `.None` for a glyph that was asked for and hasn't come yet.
     priv details: Map<GlyphSize, Option<Detail>>
@@ -231,17 +245,34 @@ pub struct DrawList {
     /// All clips of this frame, `CLIP_FLOATS` each.
     priv clips: Vec<f32>
     priv active_clips: Vec<ActiveClip>
+    /// Active clips before this one are outside the innermost layer and cut its picture instead.
+    priv first_active: u64
     /// The clip of the next instance, as `seen` found it.
     priv clip: u32
 }
 
-pub fn DrawList.new() -> DrawList { DrawList { data: [], used: 0, batches: [], textures: [], bounds: .None, details: Map.new(), wanted: [], color: Color {}, color_bits: packed(Color {}), clips: [], active_clips: [], clip: 0 } }
+pub fn DrawList.new() -> DrawList {
+    DrawList {
+        data: [], used: 0, batches: [], textures: [], last_texture: TextureId { raw: 0 }, last_slot: NO_SLOT, current: 0, pages: [Page {}], page_count: 1, page_at_depth: [], open: [], extent: NOTHING
+        bounds: .None, details: Map.new(), wanted: [], color: Color {}, color_bits: packed(Color {})
+        clips: [], active_clips: [], first_active: 0, clip: 0
+    }
+}
 
-/// Empties the list, ends its clips, and keeps its memory, its bounds and the details of glyphs.
+/// Empties the list, ends its clips and layers, and keeps its memory, its bounds and the details of glyphs.
 pub fn DrawList.clear(mut l: DrawList) {
+    if l.open.len() > 0 {
+        l.bounds = l.open[0].outer_bounds
+        l.open.clear()
+    }
+    turn_to(mut l, 0)
     l.used = 0
     l.batches.clear()
     l.textures.clear()
+    l.last_slot = NO_SLOT
+    l.page_count = 1
+    l.page_at_depth.clear()
+    l.first_active = 0
     l.clips.clear()
     l.active_clips.clear()
     l.clip = 0
@@ -259,14 +290,14 @@ priv enum Seen { None, Part, All }
 /// `Part` for a turned box that is just outside. Sets `l.clip` for the instances in the box.
 @inline
 priv fn seen(mut l: DrawList, x: f32, y: f32, width: f32, height: f32, t: Transform) -> Seen {
-    if l.bounds is .None && l.active_clips.is_empty() { return .All }
+    if l.bounds is .None && l.active_clips.len() == l.first_active { return .All }
     // The middle of the box, and how far its corners reach from there along each axis.
     let half_width = width / 2.0
     let half_height = height / 2.0
     let (middle_x, middle_y) = t.apply(x + half_width, y + half_height)
     let reach_x = std.f32.abs(t.a * half_width) + std.f32.abs(t.c * half_height) + EDGE
     let reach_y = std.f32.abs(t.b * half_width) + std.f32.abs(t.d * half_height) + EDGE
-    let clipped = if l.active_clips.is_empty() { Seen.All } else { seen_through_clips(mut l, middle_x, middle_y, reach_x, reach_y) }
+    let clipped = if l.active_clips.len() == l.first_active { Seen.All } else { seen_through_clips(mut l, middle_x, middle_y, reach_x, reach_y) }
     let .Some(b) = l.bounds else { return clipped }
     if clipped is .None { return .None }
     let away_x = std.f32.abs(middle_x - b.x - b.w / 2.0)
@@ -368,14 +399,29 @@ priv fn DrawList.add(mut l: DrawList, floats: [f32; 12]) {
     let end = l.used + INSTANCE_FLOATS
     if end > l.data.len() { l.data.append_copy(Vec.filled<f32>(std.num.max(l.data.len(), 256 * INSTANCE_FLOATS), 0.0)) }
     let _ = std.slice.copy_from(mut l.data[l.used..end], floats)
-    if l.clip != 0 { l.batches[l.batches.len() - 1].clipped = true }
     l.used = end
+    if l.clip != 0 { l.batches[l.batches.len() - 1].clipped = true }
+    if !l.open.is_empty() { widen(mut l) }
+}
+
+priv const NO_SLOT: u32 = std.u32.MAX
+
+@inline
+priv fn DrawList.join(mut l: DrawList, texture: TextureId) -> u32 {
+    if l.last_slot != NO_SLOT && l.last_texture == texture {
+        let last = l.batches.len() - 1
+        l.batches[last].count += 1
+        return l.last_slot
+    }
+    let slot = l.find_slot(texture)
+    l.last_texture = texture
+    l.last_slot = slot
+    slot
 }
 
 /// Counts one more instance that uses `texture`, and returns the texture's place in the batch.
 /// Starts a new batch when the last one has no room for another texture.
-@inline
-priv fn DrawList.join(mut l: DrawList, texture: TextureId) -> u32 {
+priv fn DrawList.find_slot(mut l: DrawList, texture: TextureId) -> u32 {
     let n = l.batches.len()
     if n > 0 {
         let b = l.batches[n - 1]
@@ -396,17 +442,18 @@ priv fn DrawList.join(mut l: DrawList, texture: TextureId) -> u32 {
     }
     let first_texture = l.textures.len().to_u32()
     l.textures.push(texture)
-    l.batches.push(Batch { first: l.len().to_u32(), count: 1, first_texture, texture_count: 1 })
+    l.batches.push(Batch { first: (l.used / INSTANCE_FLOATS).to_u32(), count: 1, first_texture, texture_count: 1 })
     0
 }
 
-/// How many instances are in the list, one for each sprite and shape.
-pub fn DrawList.len(l: DrawList) -> u64 { l.used / INSTANCE_FLOATS }
+/// How many instances the list shows, one for each sprite, shape and layer. This and the three
+/// below leave out what is in layers; `pages` has that.
+pub fn DrawList.len(l: DrawList) -> u64 { if l.current == 0 { l.used / INSTANCE_FLOATS } else { l.pages[0].len() } }
 
 /// `INSTANCE_FLOATS` floats per instance.
-pub fn DrawList.instances(l: DrawList) -> [f32] { l.data[0..l.used] }
+pub fn DrawList.instances(l: DrawList) -> [f32] { if l.current == 0 { l.data[0..l.used] } else { l.pages[0].instances() } }
 
-pub fn DrawList.batches(l: DrawList) -> [Batch] { l.batches.view_of() }
+pub fn DrawList.batches(l: DrawList) -> [Batch] { if l.current == 0 { l.batches.view_of() } else { l.pages[0].batches() } }
 
 /// The textures of every batch, one batch after another.
-pub fn DrawList.textures(l: DrawList) -> [TextureId] { l.textures.view_of() }
+pub fn DrawList.textures(l: DrawList) -> [TextureId] { if l.current == 0 { l.textures.view_of() } else { l.pages[0].textures() } }

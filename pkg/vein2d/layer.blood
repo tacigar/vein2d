@@ -1,0 +1,292 @@
+/// Layers fade several instances as one picture. What is pushed into a layer goes to a page, a picture
+/// that the renderer draws first, and the list shows that part of the page as a single sprite.
+/// Layers side by side share pages, so a thousand faded groups still take only one more draw call or
+/// so; only layers inside layers need further pages.
+namespace vein2d
+
+/// Clear space between the layers on a page.
+priv const PAGE_GAP: f32 = 1.0
+priv const FIRST_PAGE_HEIGHT: f32 = 64.0
+/// How tall a page may grow, in heights of the bounds.
+priv const PAGE_SCREENS: f32 = 3.0
+
+/// Instances that are drawn into the same picture. Inside the list, page 0 is what it shows itself.
+pub struct Page {
+    /// Instances up to `used`, then room for more. Writing into room that is already there is much
+    /// faster than pushing each float.
+    priv data: Vec<f32> = []
+    priv used: u64 = 0
+    priv batches: Vec<Batch> = []
+    priv textures: Vec<TextureId> = []
+    /// The picture's size in the list's units; 0 for page 0, which is as large as the target.
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    /// How many layers its layers are in, counting themselves. A page shows only deeper ones.
+    pub depth: u64 = 0
+    priv most_height: f32 = 0.0
+    /// Layers sit side by side on shelves. This is where the last shelf starts, its height, and
+    /// where its next layer goes.
+    priv shelf_y: f32 = 0.0
+    priv shelf_height: f32 = 0.0
+    priv next_x: f32 = 0.0
+    /// The page and instance of each sprite that shows a part of this page.
+    priv shown: Vec<(u64, u64)> = []
+}
+
+pub fn Page.len(p: Page) -> u64 { p.used / INSTANCE_FLOATS }
+
+/// `INSTANCE_FLOATS` floats per instance.
+pub fn Page.instances(p: Page) -> [f32] { p.data[0..p.used] }
+
+pub fn Page.batches(p: Page) -> [Batch] { p.batches.view_of() }
+
+/// The textures of every batch, one batch after another.
+pub fn Page.textures(p: Page) -> [TextureId] { p.textures.view_of() }
+
+/// Empties the page and keeps its memory.
+priv fn reset_page(mut p: Page) {
+    p.used = 0
+    p.batches.clear()
+    p.textures.clear()
+    p.shown.clear()
+    p.shelf_y = 0.0
+    p.shelf_height = 0.0
+    p.next_x = 0.0
+}
+
+/// Pages have the highest numbers, which no renderer gives to its own textures.
+priv const MAX_PAGES: u64 = 65536
+
+priv fn page_texture(page: u64) -> TextureId { TextureId { raw: std.u64.MAX - (page - 1) } }
+
+/// The place in `DrawList.pages` of the page that this stands for, or `.None` for a texture of the
+/// renderer.
+pub fn TextureId.page(id: TextureId) -> Option<u64> {
+    let page = std.u64.MAX - id.raw
+    if page < MAX_PAGES { .Some(page) } else { .None }
+}
+
+/// A box by its edges, empty if the left one isn't left of the right one.
+@derive(Copy)
+priv struct Extent { left: f32, top: f32, right: f32, bottom: f32 }
+
+priv const NOTHING: Extent = Extent { left: std.f32.INFINITY, top: std.f32.INFINITY, right: -std.f32.INFINITY, bottom: -std.f32.INFINITY }
+
+@inline
+priv fn Extent.is_empty(e: Extent) -> bool { !(e.left < e.right && e.top < e.bottom) }
+
+@inline
+priv fn Extent.within(a: Extent, b: Extent) -> Extent {
+    Extent {
+        left: std.num.max(a.left, b.left)
+        top: std.num.max(a.top, b.top)
+        right: std.num.min(a.right, b.right)
+        bottom: std.num.min(a.bottom, b.bottom)
+    }
+}
+
+/// The smallest box around `e` with its edges on whole numbers, so that a layer's pixels are shown
+/// exactly as they were drawn.
+priv fn Extent.rounded(e: Extent) -> Extent {
+    Extent { left: std.f32.floor(e.left), top: std.f32.floor(e.top), right: std.f32.ceil(e.right), bottom: std.f32.ceil(e.bottom) }
+}
+
+priv fn Rect.edges(r: Rect) -> Extent { Extent { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h } }
+
+/// A layer that `pop_layer` hasn't ended yet, and what to go back to after it.
+priv struct OpenLayer {
+    /// Nothing outside this can show.
+    area: Extent
+    first_float: u64
+    first_clip: u64
+    outer_page: u64
+    outer_bounds: Option<Rect>
+    outer_clips: u64
+    outer_extent: Extent
+}
+
+/// Whether layers work: they need `set_bounds`, to know how large a picture is worth drawing.
+pub fn DrawList.has_bounds(l: DrawList) -> bool { l.bounds is .Some(_) || !l.open.is_empty() }
+
+/// Collects everything pushed until `pop_layer`, which shows it as one picture. Layers can be nested.
+/// End clips that start inside a layer before the layer. Returns false, without starting the layer,
+/// if nothing could show; don't call `pop_layer` then.
+pub fn DrawList.push_layer(mut l: DrawList) -> bool requires l.has_bounds() {
+    let area = match l.bounds {
+        .Some(b) => b.edges()
+        .None => l.open[l.open.len() - 1].area
+    }
+    for i in l.first_active..l.active_clips.len() { area = area.within(clip_extent(l.active_clips[i])) }
+    area = area.rounded()
+    if area.is_empty() { return false }
+    let page = l.page_for(area)
+    let layer = OpenLayer {
+        area
+        first_float: l.pages[page].used
+        first_clip: l.clips.len()
+        outer_page: l.current
+        outer_bounds: l.bounds
+        outer_clips: l.first_active
+        outer_extent: l.extent
+    }
+    l.open.push(move layer)
+    turn_to(mut l, page)
+    l.extent = NOTHING
+    l.first_active = l.active_clips.len()
+    // Keeps the layer off its neighbours on the page, and leaves out what is outside.
+    l.bounds = .None
+    let _ = l.push_clip(Clip { rect: Rect { x: area.left, y: area.top, w: area.right - area.left, h: area.bottom - area.top } }, Transform {})
+    true
+}
+
+/// Ends the last layer that `push_layer` started and shows it faded by `alpha`.
+pub fn DrawList.pop_layer(mut l: DrawList, alpha: f32) requires l.layer_depth() > 0 {
+    let area = l.open[l.open.len() - 1].area
+    let first_float = l.open[l.open.len() - 1].first_float
+    let first_clip = l.open[l.open.len() - 1].first_clip
+    let e = l.extent.within(area).rounded()
+    let placed: Option<Sprite> = if e.is_empty() { .None } else { .Some(l.place(e, first_float, first_clip)) }
+
+    l.active_clips.truncate(l.first_active)
+    l.clip = 0
+    let last = l.open.len() - 1
+    l.first_active = l.open[last].outer_clips
+    l.bounds = l.open[last].outer_bounds
+    l.extent = l.open[last].outer_extent
+    let layer_page = l.current
+    turn_to(mut l, l.open[last].outer_page)
+    l.open.truncate(last)
+
+    let .Some(sprite) = placed else { return }
+    let before = l.used
+    l.push(Sprite { tint: Color { a: alpha }, ..sprite }, Transform.at(e.left, e.top))
+    if l.used > before { l.pages[layer_page].shown.push((l.current, before / INSTANCE_FLOATS)) }
+}
+
+/// How many layers `pop_layer` could end.
+pub fn DrawList.layer_depth(l: DrawList) -> u64 { l.open.len() }
+
+/// What to draw into pictures before the list itself, those with the greatest depth first.
+pub fn DrawList.pages(l: DrawList) -> [Page] requires l.layer_depth() == 0 { l.pages[1..l.page_count] }
+
+priv fn swap_contents(mut l: DrawList) {
+    std.mem.swap(mut l.data, mut l.pages[l.current].data)
+    std.mem.swap(mut l.used, mut l.pages[l.current].used)
+    std.mem.swap(mut l.batches, mut l.pages[l.current].batches)
+    std.mem.swap(mut l.textures, mut l.pages[l.current].textures)
+}
+
+/// Makes `page` the one that instances go to.
+priv fn turn_to(mut l: DrawList, page: u64) {
+    if page == l.current { return }
+    swap_contents(mut l)
+    l.current = page
+    swap_contents(mut l)
+    l.last_slot = NO_SLOT
+}
+
+/// A page for a layer in the current one, with enough room for all of `area`.
+priv fn DrawList.page_for(mut l: DrawList, area: Extent) -> u64 {
+    let depth = l.open.len() + 1
+    let width = area.right - area.left
+    let height = area.bottom - area.top
+    if depth <= l.page_at_depth.len() {
+        let i = l.page_at_depth[depth - 1]
+        let p = l.pages[i]
+        if width <= p.width && p.shelf_y + p.shelf_height + PAGE_GAP + height <= p.most_height { return i }
+    }
+    let i = l.page_count
+    l.page_count += 1
+    if i == l.pages.len() { l.pages.push(Page {}) }
+    reset_page(mut l.pages[i])
+    l.pages[i].depth = depth
+    // As wide as the outermost layer could be, and so the same for all.
+    let screen = if l.open.is_empty() { l.bounds } else { l.open[0].outer_bounds }
+    let whole = if screen is .Some(b) { b.edges().rounded() } else { area }
+    l.pages[i].width = std.num.max(width, whole.right - whole.left)
+    l.pages[i].most_height = PAGE_SCREENS * std.num.max(height, whole.bottom - whole.top)
+    l.pages[i].height = std.num.min(FIRST_PAGE_HEIGHT, l.pages[i].most_height)
+    // A layer is at most one deeper than any before it.
+    if depth > l.page_at_depth.len() { l.page_at_depth.push(i) } else { l.page_at_depth[depth - 1] = i }
+    i
+}
+
+/// Finds a place on the current page for the layer that covers `e` and moves its instances, from
+/// `first_float` on, and its clips there. Returns a sprite that shows it.
+priv fn DrawList.place(mut l: DrawList, e: Extent, first_float: u64, first_clip: u64) -> Sprite {
+    let width = e.right - e.left
+    let height = e.bottom - e.top
+    if l.pages[l.current].next_x + width > l.pages[l.current].width {
+        l.pages[l.current].shelf_y += l.pages[l.current].shelf_height + PAGE_GAP
+        l.pages[l.current].shelf_height = 0.0
+        l.pages[l.current].next_x = 0.0
+    }
+    let x = l.pages[l.current].next_x
+    let y = l.pages[l.current].shelf_y
+    l.pages[l.current].next_x += width + PAGE_GAP
+    l.pages[l.current].shelf_height = std.num.max(l.pages[l.current].shelf_height, height)
+    l.grow_page(y + l.pages[l.current].shelf_height)
+
+    let dx = x - e.left
+    let dy = y - e.top
+    let at = first_float
+    while at < l.used {
+        l.data[at + 4] += dx
+        l.data[at + 5] += dy
+        at += INSTANCE_FLOATS
+    }
+    let clip = first_clip
+    while clip < l.clips.len() {
+        // Layers inside this one have moved their own.
+        if l.clips[clip + CLIP_PAGE] == l.current.to_f32() {
+            l.clips[clip + 2] -= l.clips[clip] * dx + l.clips[clip + 1] * dy
+            l.clips[clip + 5] -= l.clips[clip + 3] * dx + l.clips[clip + 4] * dy
+        }
+        clip += CLIP_FLOATS
+    }
+    let uv = Rect { x: x / l.pages[l.current].width, y: y / l.pages[l.current].height, w: width / l.pages[l.current].width, h: height / l.pages[l.current].height }
+    Sprite { texture: page_texture(l.current), width, height, anchor_x: 0.0, anchor_y: 0.0, uv }
+}
+
+/// Doubles the current page's height until it is at least `height`. Sprites that show it already
+/// tell their place as a share of the height, so they change too.
+priv fn DrawList.grow_page(mut l: DrawList, height: f32) {
+    let old = l.pages[l.current].height
+    if height <= old { return }
+    while l.pages[l.current].height < height && l.pages[l.current].height < l.pages[l.current].most_height { l.pages[l.current].height = std.num.min(l.pages[l.current].height * 2.0, l.pages[l.current].most_height) }
+    let shrink = old / l.pages[l.current].height
+    for i in 0..l.pages[l.current].shown.len() {
+        let (page, instance) = l.pages[l.current].shown[i]
+        let at = instance * INSTANCE_FLOATS
+        l.pages[page].data[at + 7] *= shrink
+        l.pages[page].data[at + 9] *= shrink
+    }
+}
+
+/// Grows the layer's extent by the last instance.
+priv fn widen(mut l: DrawList) {
+    let floats = l.data[l.used - INSTANCE_FLOATS..l.used]
+    let (ax, ay, bx, by) = (floats[0], floats[1], floats[2], floats[3])
+    let kind = floats[11].to_bits() & 255
+    // Shapes reach past their edge, as in the renderer's shader.
+    let room_x: f32 = 0.0
+    let room_y: f32 = 0.0
+    if kind >= KIND_BLURRED {
+        room_x = EDGE / std.num.max(std.f32.sqrt(ax * ax + ay * ay), 0.0001)
+        room_y = EDGE / std.num.max(std.f32.sqrt(bx * bx + by * by), 0.0001)
+        if kind == KIND_BLURRED {
+            room_x += floats[9] / floats[6]
+            room_y += floats[9] / floats[7]
+        }
+    }
+    let middle_x = floats[4] + (ax + bx) / 2.0
+    let middle_y = floats[5] + (ay + by) / 2.0
+    let reach_x = std.f32.abs(ax) * (0.5 + room_x) + std.f32.abs(bx) * (0.5 + room_y)
+    let reach_y = std.f32.abs(ay) * (0.5 + room_x) + std.f32.abs(by) * (0.5 + room_y)
+    l.extent = Extent {
+        left: std.num.min(l.extent.left, middle_x - reach_x)
+        top: std.num.min(l.extent.top, middle_y - reach_y)
+        right: std.num.max(l.extent.right, middle_x + reach_x)
+        bottom: std.num.max(l.extent.bottom, middle_y + reach_y)
+    }
+}

@@ -21,8 +21,12 @@ pub struct Node {
     scale_x: f32 = 1.0
     scale_y: f32 = 1.0
     /// Multiplied into each sprite below, so overlapping sprites in a faded group show through
-    /// each other.
+    /// each other, unless `fade_as_one` is set.
     alpha: f32 = 1.0
+    /// Fades this node and those below it like one flat picture. While they are faded they are drawn
+    /// into a picture first, which takes the GPU some extra time for their area; otherwise it costs
+    /// nothing. Needs `DrawList.set_bounds`; without it, sprites fade one by one.
+    fade_as_one: bool = false
     visible: bool = true
     /// Whether `Scene.hit` can find this node or anything below it.
     touchable: bool = true
@@ -242,6 +246,17 @@ priv fn draw_below(s: Scene, id: NodeId, parent: Transform, parent_alpha: f32, m
     if !entry.node.visible || alpha <= 0.0 { return }
     let t = entry.node.transform().within(parent)
     if entry.node.extent is .Some(e) && seen(mut list, e.x, e.y, e.w, e.h, t) is .None { return }
+    if entry.node.fade_as_one && alpha < 1.0 && list.has_bounds() {
+        if !list.push_layer() { return }
+        draw_node(s, entry, t, 1.0, mut list)
+        if list.layer_depth() > 0 { list.pop_layer(alpha) }
+    } else {
+        draw_node(s, entry, t, alpha, mut list)
+    }
+}
+
+/// Draws a node that `t` places, and those below it.
+priv fn draw_node(s: Scene, entry: Entry, t: Transform, alpha: f32, mut list: DrawList) {
     if entry.node.shape is .Some(shape) {
         list.push_shape(Shape {
             fill: shape.fill.faded(alpha)

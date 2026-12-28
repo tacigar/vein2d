@@ -122,9 +122,16 @@ fragment float4 fs_clipped(Fragment in [[stage_in]],
 priv const INITIAL_SPRITES: u64 = 1024
 priv const INITIAL_CLIPS: u64 = 16
 
+/// What a page of the list is drawn into, and its instances.
+priv linear struct Surface { picture: sdl3.Texture, stream: sdl3.StreamBuffer }
+
+/// How many frames a surface that isn't needed stays around.
+priv const MAX_IDLE_FRAMES: u32 = 120
+
 /// Owns the GPU objects that every `vein2d` drawing needs, including the textures.
 pub linear struct Renderer {
     priv device: sdl3.Device
+    priv color_format: u32
     priv pipeline: sdl3.Pipeline
     /// For batches with clips.
     priv clipping: sdl3.Pipeline
@@ -133,6 +140,9 @@ pub linear struct Renderer {
     priv blank: sdl3.Texture
     priv stream: sdl3.StreamBuffer
     priv clips: sdl3.StreamBuffer
+    /// One for each page, and perhaps more from earlier frames.
+    priv surfaces: Vec<Surface>
+    priv idle_frames: u32
     priv textures: std.SlotMap<sdl3.Texture>
     /// Whether textures get mipmaps, which `Nearest` never looks at.
     priv mipmaps: bool
@@ -179,11 +189,12 @@ pub fn Renderer.new(move device: sdl3.Device, color_format: u32, filter: sdl3.Fi
     let stream = device.create_stream_buffer(INITIAL_SPRITES * vein2d.INSTANCE_FLOATS)?
     errdefer device.release_stream_buffer(move stream)
     let clips = device.create_stream_buffer(INITIAL_CLIPS * vein2d.CLIP_FLOATS)?
-    Renderer { device, pipeline, clipping, sampler, blank, stream, clips, textures: std.SlotMap.new(), mipmaps: filter is .Linear, stale: [], uploads: sdl3.Uploads.new() }
+    Renderer { device, color_format, surfaces: Vec.new_linear(), idle_frames: 0, pipeline, clipping, sampler, blank, stream, clips, textures: std.SlotMap.new(), mipmaps: filter is .Linear, stale: [], uploads: sdl3.Uploads.new() }
 }
 
 pub fn Renderer.close(move r: Renderer) needs { sdl3.Sdl } {
-    let Renderer { device, pipeline, clipping, sampler, blank, stream, clips, textures, .. } = move r
+    let Renderer { device, pipeline, clipping, sampler, blank, stream, clips, textures, surfaces, .. } = move r
+    surfaces.drain_with { move s => release_surface(device, move s) }
     let owned = std.SlotMap.into_values(move textures)
     owned.drain_with { move t => device.release_texture(move t) }
     device.release_stream_buffer(move clips)
@@ -279,15 +290,16 @@ priv fn send(device: sdl3.Device, commands: sdl3.Commands, mut buffer: sdl3.Stre
 /// Records drawing `list` over a cleared `target`. `width` and `height` are the size of the target
 /// in the list's coordinates. Fails before drawing anything if a sprite's texture was released.
 pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Target, width: f32, height: f32, clear: vein2d.Color, list: vein2d.DrawList) needs { sdl3.Sdl } fails { sdl3.Error } {
-    // What each entry of `list.textures()` stands for.
-    let bound: Vec<sdl3.TextureRef> = Vec.with_capacity(list.textures().len())
-    for id in list.textures() {
-        let .Some(at) = r.texture_index(id) else {
-            fail sdl3.Error { message: "a sprite uses a texture that this renderer doesn't have" }
-        }
-        bound.push(r.textures.values_view()[at].as_ref())
-    }
+    let pages = list.pages()
+    r.check_textures(list.textures())?
+    for page in pages { r.check_textures(page.textures())? }
+    r.prepare_surfaces(pages, target.width.to_f32() / width, target.height.to_f32() / height)?
+    let deepest: u64 = 0
     send(r.device, commands, mut r.stream, list.instances())?
+    for i in 0..pages.len() {
+        send(r.device, commands, mut r.surfaces[i].stream, pages[i].instances())?
+        deepest = std.num.max(deepest, pages[i].depth)
+    }
     send(r.device, commands, mut r.clips, list.clips())?
     commands.upload(r.device, mut r.uploads)?
     // Once per frame, however many glyphs were added to a page since the last one.
@@ -295,15 +307,75 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
         if r.texture_index(vein2d.TextureId { raw }) is .Some(at) { commands.generate_mipmaps(r.textures.values_view()[at]) }
     }
     r.stale.clear()
-    commands.vertex_uniforms([width, height, 0.0, 0.0])
 
+    // The deepest first, because pages show deeper ones.
+    for up in 0..deepest {
+        for i in 0..pages.len() {
+            let page = pages[i]
+            if page.depth != deepest - up || page.len() == 0 { continue }
+            r.draw_batches(commands, r.surfaces[i].picture.target(), page.width, page.height, vein2d.Color { a: 0.0 }, page.batches(), page.textures(), r.surfaces[i].stream)?
+        }
+    }
+    r.draw_batches(commands, target, width, height, clear, list.batches(), list.textures(), r.stream)?
+}
+
+priv fn Renderer.check_textures(r: Renderer, textures: [vein2d.TextureId]) fails { sdl3.Error } {
+    for id in textures {
+        if id.page() is .None && r.texture_index(id) is .None {
+            fail sdl3.Error { message: "a sprite uses a texture that this renderer doesn't have" }
+        }
+    }
+}
+
+/// Makes a surface of the right size for each page, given the pixels per unit, and
+/// lets go of those that haven't been used for a while.
+priv fn Renderer.prepare_surfaces(mut r: Renderer, pages: [vein2d.Page], across: f32, down: f32) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let wanted = pages.len()
+    if r.surfaces.len() <= wanted {
+        r.idle_frames = 0
+    } else {
+        r.idle_frames += 1
+        if r.idle_frames > MAX_IDLE_FRAMES {
+            r.idle_frames = 0
+            if (try r.surfaces.pop_linear()) is .Ok(surface) { release_surface(r.device, move surface) }
+        }
+    }
+    for i in 0..wanted {
+        let page = pages[i]
+        let width = std.f32.ceil(page.width * across).to_u32()
+        let height = std.f32.ceil(page.height * down).to_u32()
+        if i < r.surfaces.len() {
+            let has = r.surfaces[i].picture.target()
+            if has.width == width && has.height == height { continue }
+            let picture = r.device.create_target_texture_as(r.color_format, width, height)?
+            let old = std.mem.replace(mut r.surfaces[i].picture, move picture)
+            r.device.release_texture(move old)
+        } else {
+            let picture = r.device.create_target_texture_as(r.color_format, width, height)?
+            errdefer r.device.release_texture(move picture)
+            let stream = r.device.create_stream_buffer(INITIAL_SPRITES * vein2d.INSTANCE_FLOATS)?
+            r.surfaces.push_linear(Surface { picture, stream })
+        }
+    }
+}
+
+/// Records one pass that draws the batches, whose instances are in `stream`, over a cleared `target`.
+priv fn Renderer.draw_batches(r: Renderer, commands: sdl3.Commands, target: sdl3.Target, width: f32, height: f32, clear: vein2d.Color, batches: [vein2d.Batch], textures: [vein2d.TextureId], stream: sdl3.StreamBuffer) needs { sdl3.Sdl } fails { sdl3.Error } {
+    commands.vertex_uniforms([width, height, 0.0, 0.0])
     let background = sdl3.Color { r: clear.r * clear.a, g: clear.g * clear.a, b: clear.b * clear.a, a: clear.a }
     let pass = commands.begin_pass(target, background)?
-    pass.bind_stream_buffer(r.stream)
+    pass.bind_stream_buffer(stream)
     let slots = Vec.filled<sdl3.TextureRef>(vein2d.MAX_BATCH_TEXTURES, r.blank.as_ref())
-    for batch in list.batches() {
+    for batch in batches {
         // Slots left over from the last batch keep its textures, which are still alive.
-        for i in 0..batch.texture_count.to_u64() { slots[i] = bound[batch.first_texture.to_u64() + i] }
+        for i in 0..batch.texture_count.to_u64() {
+            let id = textures[batch.first_texture.to_u64() + i]
+            if id.page() is .Some(shown) {
+                slots[i] = r.surfaces[shown].picture.as_ref()
+            } else if r.texture_index(id) is .Some(at) {
+                slots[i] = r.textures.values_view()[at].as_ref()
+            }
+        }
         if batch.clipped {
             pass.bind_pipeline(r.clipping)
             pass.bind_storage_buffer(r.clips)
@@ -314,6 +386,12 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
         pass.draw_instances(4, batch.first, batch.count)
     }
     sdl3.RenderPass.end(move pass)
+}
+
+priv fn release_surface(device: sdl3.Device, move s: Surface) needs { sdl3.Sdl } {
+    let Surface { picture, stream } = move s
+    device.release_stream_buffer(move stream)
+    device.release_texture(move picture)
 }
 
 /// Draws `list` without a window and returns the RGBA bytes, top row first. The renderer must have

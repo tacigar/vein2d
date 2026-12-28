@@ -231,3 +231,21 @@ test "a clip hides children outside it from drawing and from hits, but not its o
     assert [d[i * INSTANCE_FLOATS + 11].to_bits() >> 8 for i in 0..list.len()] == [0, 1, 0]
     assert list.clip_depth() == 0
 }
+
+test "a node fades as one only while it is faded" {
+    let s = Scene.new()
+    let group = s.add(s.root(), Node { fade_as_one: true, sprite: mark(1) })
+    let _ = s.add(group, Node { sprite: mark(2) })
+    let list = DrawList.new()
+    list.set_bounds(.Some(Rect { x: -50.0, y: -50.0, w: 100.0, h: 100.0 }))
+    s.draw(mut list)
+    assert list.len() == 2 && list.pages().is_empty()
+    s.update(group) { mut n => n.alpha = 0.5 }
+    list.clear()
+    s.draw(mut list)
+    assert list.len() == 1 && list.pages()[0].len() == 2
+    // Without bounds, each fades by itself.
+    let endless = DrawList.new()
+    s.draw(mut endless)
+    assert endless.len() == 2 && endless.pages().is_empty()
+}

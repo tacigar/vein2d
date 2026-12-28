@@ -9,9 +9,11 @@ pub struct Clip { rect: Rect, radius: f32 = 0.0 }
 
 /// Floats per clip in `DrawList.clips`, in this order: `a`, `c` and `x`, then `b`, `d` and `y` of the
 /// transform from the list's coordinates to the clip's own, whose origin is its middle; half its
-/// width, half its height, its corner radius, the number of the clip around it, and 2 unused.
+/// width, half its height, its corner radius, the number of the clip around it, its page, and 1 unused.
 /// Clips count from 1, and 0 stands for none.
 pub const CLIP_FLOATS: u64 = 12
+/// Where among them the page is.
+priv const CLIP_PAGE: u64 = 10
 
 /// A clip that `pop_clip` hasn't ended yet.
 @derive(Copy)
@@ -39,10 +41,10 @@ pub fn DrawList.push_clip(mut l: DrawList, c: Clip, t: Transform) -> bool {
     let middle = Transform.at(c.rect.x + half_width, c.rect.y + half_height).within(t)
     let .Some(inside) = middle.inverse() else { return false }
     let radius = std.num.clamp(c.radius, 0.0, std.num.min(half_width, half_height))
-    let around: u32 = if l.active_clips.is_empty() { 0 } else { l.active_clips[l.active_clips.len() - 1].number }
+    let around: u32 = if l.active_clips.len() == l.first_active { 0 } else { l.active_clips[l.active_clips.len() - 1].number }
     let floats: [f32; 12] = [
         inside.a, inside.c, inside.x, inside.b, inside.d, inside.y,
-        half_width, half_height, radius, around.to_f32(), 0.0, 0.0,
+        half_width, half_height, radius, around.to_f32(), l.current.to_f32(), 0.0,
     ]
     for f in floats { l.clips.push(f) }
     let number = (l.clips.len() / CLIP_FLOATS).to_u32()
@@ -57,8 +59,19 @@ pub fn DrawList.pop_clip(mut l: DrawList) requires l.clip_depth() > 0 {
     l.clip = 0
 }
 
-/// How many clips `pop_clip` could end.
-pub fn DrawList.clip_depth(l: DrawList) -> u64 { l.active_clips.len() }
+/// How many clips `pop_clip` could end, all of them inside the innermost layer.
+pub fn DrawList.clip_depth(l: DrawList) -> u64 {
+    // The first one in a layer is the layer's own.
+    l.active_clips.len() - l.first_active - (if l.open.is_empty() { 0 } else { 1 })
+}
+
+/// A box around the clip, in the list's coordinates.
+priv fn clip_extent(c: ActiveClip) -> Extent {
+    let .Some(t) = c.inside.inverse() else { return NOTHING }
+    let reach_x = std.f32.abs(t.a) * c.half_width + std.f32.abs(t.c) * c.half_height
+    let reach_y = std.f32.abs(t.b) * c.half_width + std.f32.abs(t.d) * c.half_height
+    Extent { left: t.x - reach_x, top: t.y - reach_y, right: t.x + reach_x, bottom: t.y + reach_y }
+}
 
 /// `CLIP_FLOATS` floats per clip.
 pub fn DrawList.clips(l: DrawList) -> [f32] { l.clips.view_of() }
@@ -67,7 +80,7 @@ pub fn DrawList.clips(l: DrawList) -> [f32] { l.clips.view_of() }
 /// there. Sets `l.clip` to the innermost clip that cuts into it, or to 0.
 priv fn seen_through_clips(mut l: DrawList, x: f32, y: f32, reach_x: f32, reach_y: f32) -> Seen {
     l.clip = 0
-    for i in 0..l.active_clips.len() {
+    for i in l.first_active..l.active_clips.len() {
         // From the outermost inward, so that the innermost one stays.
         let c = l.active_clips[i]
         let (middle_x, middle_y) = c.inside.apply(x, y)

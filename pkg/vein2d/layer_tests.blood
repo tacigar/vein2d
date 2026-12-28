@@ -1,0 +1,103 @@
+namespace vein2d
+
+priv const BOX: Shape = Shape { width: 10.0, height: 10.0 }
+
+priv fn bounded() -> DrawList {
+    let l = DrawList.new()
+    l.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }))
+    l
+}
+
+/// Fades one box at `(x, y)`.
+priv fn fade_box(mut l: DrawList, x: f32, y: f32) {
+    if !l.push_layer() { return }
+    l.push_shape(BOX, Transform.at(x, y))
+    if l.layer_depth() > 0 { l.pop_layer(0.5) }
+}
+
+test "layers side by side share a page and the list's batch" {
+    let l = bounded()
+    l.push_shape(BOX, Transform.at(50.0, 50.0))
+    for i in 0..20u64 { fade_box(mut l, 20.0 + i.to_f32(), 50.0) }
+    l.push_shape(BOX, Transform.at(50.0, 50.0))
+    assert l.pages().len() == 1 && l.len() == 22 && l.batches().len() == 1
+    let page = l.pages()[0]
+    assert page.len() == 20 && page.batches().len() == 1 && page.depth == 1
+    assert l.textures()[0].page() == .Some(0)
+}
+
+test "sprites that show a page follow it when it grows" {
+    let l = bounded()
+    for i in 0..60u64 { fade_box(mut l, 20.0 + (i % 20).to_f32(), 50.0) }
+    let page = l.pages()[0]
+    assert page.height > FIRST_PAGE_HEIGHT
+    for i in 0..60u64 {
+        let shown = l.instances()[i * INSTANCE_FLOATS..(i + 1) * INSTANCE_FLOATS]
+        let drawn = page.instances()[i * INSTANCE_FLOATS..(i + 1) * INSTANCE_FLOATS]
+        // From the layer's corner to the box is as far on the page as it is in the list.
+        let x = 20.0 + (i % 20).to_f32() - 5.0
+        assert std.f32.abs(drawn[4] - shown[6] * page.width - (x - shown[4])) < 0.01
+        assert std.f32.abs(drawn[5] - shown[7] * page.height - (45.0 - shown[5])) < 0.01
+    }
+}
+
+priv fn picture(raw: u64) -> Sprite { Sprite { texture: TextureId { raw }, width: 8.0, height: 8.0 } }
+
+test "a texture keeps its own place on each page" {
+    let l = bounded()
+    let t = Transform.at(50.0, 50.0)
+    l.push(picture(1), t)
+    l.push(picture(2), t)
+    assert l.push_layer()
+    l.push(picture(2), t)
+    l.pop_layer(0.5)
+    l.push(picture(2), t)
+    assert [l.instances()[i * INSTANCE_FLOATS + 11].to_bits() & 255 for i in 0..4u64] == [0, 1, 2, 1]
+    assert l.pages()[0].textures() == [TextureId { raw: 2 }] && l.pages()[0].batches()[0].count == 1
+}
+
+test "a full page is followed by another" {
+    let l = bounded()
+    for _ in 0..8 {
+        if l.push_layer() {
+            l.push_shape(Shape { width: 200.0, height: 200.0 }, Transform.at(50.0, 50.0))
+            if l.layer_depth() > 0 { l.pop_layer(0.5) }
+        }
+    }
+    assert l.pages().len() > 1 && l.len() == 8
+    for page in l.pages() { assert page.height <= 300.0 && page.depth == 1 }
+}
+
+test "layers in layers go to a deeper page, and clear starts over" {
+    let l = bounded()
+    for _ in 0..2 {
+        l.clear()
+        assert l.push_layer()
+        l.push_shape(BOX, Transform.at(20.0, 20.0))
+        fade_box(mut l, 40.0, 40.0)
+        fade_box(mut l, 60.0, 40.0)
+        l.pop_layer(0.5)
+        assert l.pages().len() == 2 && l.len() == 1
+        assert l.pages()[0].len() == 3 && l.pages()[1].len() == 2 && l.pages()[1].depth == 2
+    }
+    // Even with a layer still open.
+    assert l.push_layer()
+    l.clear()
+    assert l.layer_depth() == 0 && l.pages().is_empty() && l.len() == 0
+}
+
+test "empty layers and layers out of sight leave nothing behind" {
+    let l = bounded()
+    assert l.push_layer()
+    l.pop_layer(0.5)
+    assert l.push_layer()
+    l.push_shape(BOX, Transform.at(-50.0, 50.0))
+    l.pop_layer(0.5)
+    assert l.len() == 0
+    assert l.push_clip(Clip { rect: Rect { x: 10.0, y: 10.0, w: 20.0, h: 20.0 } }, Transform {})
+    fade_box(mut l, 60.0, 60.0)
+    assert l.len() == 0
+    // The clip cuts the picture, not what is in it.
+    fade_box(mut l, 30.0, 20.0)
+    assert l.len() == 1 && l.batches()[0].clipped
+}
