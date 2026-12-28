@@ -66,10 +66,13 @@ JavaScript is busy.
   `tools/make-electron-view PACKAGE` builds it.
 - The JavaScript side is `pkg/vein2d_electron/js`: `attachViews` for the main process, a preload script and
   `<VeinView view="..." onMessage={...} />`. Both sides send each other texts.
-- The page has to be see-through where a view is, so the window needs `transparent: true`. A view is always
+- The page has to be see-through where a view is, so the window needs `backgroundColor: '#00000000'`. A view is always
   behind the page: `backdrop-filter` doesn't blur it, and it can't go between two elements.
-- Children of `VeinView` get the mouse instead of the view. Mark other things in front of it, such as
-  dialogs, with `data-vein-over`. The page gets every event too, and the view gets no keys.
+- What the page shows in front of a view gets the mouse instead of the view: its children, and what comes
+  later in the document, unless it has `pointer-events: none`. The page gets every event too, and the
+  view gets no keys.
+- Without React, use `openView(element, name, onMessage)` from `vein2d-electron/view`.
+- A package in another project can be a view too: `tools/make-electron-view PACKAGE FOLDER PROJECT`.
 - For an app to give to others, copy the whole folder that `tools/make-electron-view` fills, SDL3 included,
   and keep it outside `asar` (`extraResources` in electron-builder): macOS can't load libraries from
   inside an archive. Give its path under `process.resourcesPath` to `attachViews`, and let the app's own

@@ -5,7 +5,8 @@ const path = require('node:path')
  * Lets the page of `window` show the views in `folder`, which tools/make-electron-view fills. The page
  * can open only what `views` names, such as ['cards_view'] for folder/cards_view.dylib.
  *
- * Call it before loading the page. The page itself has to be see-through where a view is.
+ * Call it before loading the page. The page has to be see-through where a view is, so give the window
+ * `backgroundColor: '#00000000'`, and the parts of the page that aren't above a view their own color.
  */
 exports.attachViews = (window, { folder, views }) => {
   const native = require(path.resolve(folder, 'vein2d.node'))

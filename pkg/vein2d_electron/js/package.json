@@ -6,7 +6,8 @@
   "exports": {
     "./main": "./main.js",
     "./preload": "./preload.js",
-    "./react": "./react.mjs"
+    "./react": "./react.mjs",
+    "./view": "./view.mjs"
   },
   "peerDependencies": {
     "electron": ">=35",
