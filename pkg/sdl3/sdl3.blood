@@ -147,7 +147,7 @@ pub extern service Sdl {
     priv fn raw_upload_floats(d: Device, b: Buffer, data: [f32]) -> bool = "bsdl_upload_floats"
     priv fn raw_release_buffer(d: Device, b: u64) = "SDL_ReleaseGPUBuffer"
     priv fn raw_create_target_texture(d: Device, format: u32, w: u32, h: u32) -> u64 = "bsdl_create_target_texture"
-    priv fn raw_create_texture(d: Device, w: u32, h: u32, levels: u32) -> u64 = "bsdl_create_texture"
+    priv fn raw_create_texture(d: Device, w: u32, h: u32, levels: u32, target: bool) -> u64 = "bsdl_create_texture"
     priv fn raw_update_texture(d: Device, t: u64, x: u32, y: u32, w: u32, h: u32, pixels: [u8]) -> bool = "bsdl_update_texture"
     priv fn raw_create_sampler(d: Device, linear_filter: bool) -> Option<Sampler> = "bsdl_create_sampler"
     priv fn raw_release_sampler(d: Device, s: u64) = "SDL_ReleaseGPUSampler"
@@ -157,6 +157,8 @@ pub extern service Sdl {
     priv fn raw_release_texture(d: Device, t: u64) = "SDL_ReleaseGPUTexture"
 
     priv fn raw_acquire_commands(d: Device) -> Option<Commands> = "SDL_AcquireGPUCommandBuffer"
+    priv fn raw_clear_texture(c: Commands, t: u64) -> bool = "bsdl_clear_texture"
+    priv fn raw_upload_regions(c: Commands, d: Device, regions: [Region], pixels: [u8]) -> bool = "bsdl_upload_regions"
     priv fn raw_generate_mipmaps(c: Commands, t: u64) = "SDL_GenerateMipmapsForGPUTexture"
     priv fn raw_stream_floats(c: Commands, d: Device, staging: u64, buffer: u64, data: [f32]) -> bool = "bsdl_stream_floats"
     priv fn raw_push_vertex_uniforms(c: Commands, data: [f32]) = "bsdl_push_vertex_uniforms"
@@ -353,6 +355,25 @@ pub fn Device.create_texture(d: Device, width: u32, height: u32, rgba: [u8]) -> 
 /// looks smooth when it is drawn small. `levels` counts the full size too, and is cut down to what
 /// the size allows. The copies are blank until `Commands.generate_mipmaps`.
 pub fn Device.create_mipmapped_texture(d: Device, width: u32, height: u32, rgba: [u8], levels: u32) -> Texture needs { Sdl } fails { Error } {
+    let t = d.allocate_texture(width, height, levels, false)?
+    errdefer d.release_texture(move t)
+    d.update_texture(t, 0, 0, width, height, rgba)?
+    t
+}
+
+/// `create_mipmapped_texture` without any color in it, which is much faster for a large one.
+pub fn Device.create_blank_texture(d: Device, width: u32, height: u32, levels: u32) -> Texture needs { Sdl } fails { Error } {
+    let t = d.allocate_texture(width, height, levels, true)?
+    errdefer d.release_texture(move t)
+    let commands = d.commands()?
+    let cleared = Sdl.raw_clear_texture(commands, t.raw)
+    commands.generate_mipmaps(t)
+    Commands.submit(move commands)?
+    check(cleared)?
+    t
+}
+
+priv fn Device.allocate_texture(d: Device, width: u32, height: u32, levels: u32, target: bool) -> Texture needs { Sdl } fails { Error } {
     check_texture_size(width, height)?
     let most: u32 = 1
     let longest = std.num.max(width, height)
@@ -361,25 +382,48 @@ pub fn Device.create_mipmapped_texture(d: Device, width: u32, height: u32, rgba:
         most += 1
     }
     let count = std.num.clamp(levels, 1, most)
-    let raw = Sdl.raw_create_texture(d, width, height, count)
+    let raw = Sdl.raw_create_texture(d, width, height, count, target)
     if raw == 0 { fail last_error() }
-    let t = Texture { raw, width, height, levels: count }
-    errdefer d.release_texture(move t)
-    d.update_texture(t, 0, 0, width, height, rgba)?
-    t
+    Texture { raw, width, height, levels: count }
 }
 
 /// Replaces the `width` by `height` pixels whose top left is at `(x, y)`. Commands submitted before
 /// this still draw the old pixels.
 pub fn Device.update_texture(d: Device, t: Texture, x: u32, y: u32, width: u32, height: u32, rgba: [u8]) needs { Sdl } fails { Error } {
+    check_region(t, x, y, width, height, rgba)?
+    check(Sdl.raw_update_texture(d, t.raw, x, y, width, height, rgba))?
+}
+
+priv fn check_region(t: Texture, x: u32, y: u32, width: u32, height: u32, rgba: [u8]) fails { Error } {
     let fits = x <= t.width && width <= t.width - x && y <= t.height && height <= t.height - y
     if !fits { fail Error { message: "the pixels don't fit in the texture" } }
     let count = width.to_u64() * height.to_u64()
     if count == 0 || rgba.len() != count * 4 {
         fail Error { message: "texture needs 4 bytes for each of its pixels" }
     }
-    check(Sdl.raw_update_texture(d, t.raw, x, y, width, height, rgba))?
 }
+
+/// Mirrors `bsdl_region` in shim.c.
+@repr(C) @derive(Copy)
+priv struct Region { texture: u64, x: u32, y: u32, width: u32, height: u32, offset: u32 }
+
+/// Changes to textures, collected so that `Commands.upload` can send them all at once. For many
+/// small changes this is far faster than `Device.update_texture`.
+pub struct Uploads { priv regions: Vec<Region>, priv pixels: Vec<u8> }
+
+pub fn Uploads.new() -> Uploads { Uploads { regions: [], pixels: [] } }
+
+/// As `Device.update_texture`, but it happens in `Commands.upload`. Call `forget` if the texture is
+/// released before that.
+pub fn Uploads.add(mut u: Uploads, t: Texture, x: u32, y: u32, width: u32, height: u32, rgba: [u8]) fails { Error } {
+    check_region(t, x, y, width, height, rgba)?
+    if u.pixels.len() + rgba.len() > std.u32.MAX.to_u64() { fail Error { message: "too many pixels to upload at once" } }
+    u.regions.push(Region { texture: t.raw, x, y, width, height, offset: u.pixels.len().to_u32() })
+    u.pixels.push_bytes(rgba)
+}
+
+/// Drops the changes to `t`.
+pub fn Uploads.forget(mut u: Uploads, t: Texture) { u.regions.retain { change => change.texture != t.raw } }
 
 priv fn check_texture_size(width: u32, height: u32) fails { Error } {
     if width == 0 || height == 0 { fail Error { message: "texture has no pixels" } }
@@ -438,6 +482,13 @@ pub fn Commands.window_target(c: Commands, w: Window) -> Option<Target> needs { 
 pub fn Commands.stream(c: Commands, d: Device, b: StreamBuffer, data: [f32]) needs { Sdl } fails { Error } {
     if data.len() > b.capacity { fail Error { message: "data is larger than the stream buffer" } }
     if !data.is_empty() { check(Sdl.raw_stream_floats(c, d, b.staging, b.buffer, data))? }
+}
+
+/// Sends the collected changes and empties `u`, keeping its memory. Call it before `begin_pass`.
+pub fn Commands.upload(c: Commands, d: Device, mut u: Uploads) needs { Sdl } fails { Error } {
+    if !u.regions.is_empty() { check(Sdl.raw_upload_regions(c, d, u.regions, u.pixels))? }
+    u.regions.clear()
+    u.pixels.clear()
 }
 
 /// Makes the smaller copies of `t` from its full size. Call it before `begin_pass`, after every

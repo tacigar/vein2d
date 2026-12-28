@@ -19,6 +19,16 @@ typedef struct {
     uint32_t offset;
 } bsdl_vertex_attribute;
 
+/* Mirrors `Region` in sdl3.blood. */
+typedef struct {
+    uint64_t texture;
+    uint32_t x;
+    uint32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint32_t offset;
+} bsdl_region;
+
 #define BSDL_MAX_ATTRIBUTES 16
 #define BSDL_MAX_TEXTURES 16
 
@@ -183,11 +193,11 @@ bool bsdl_upload_floats(SDL_GPUDevice *device, SDL_GPUBuffer *buffer, const floa
 
 /* SDL makes mipmaps by rendering, so a texture with more than one level is a target too. */
 SDL_GPUTexture *bsdl_create_texture(SDL_GPUDevice *device, uint32_t width, uint32_t height,
-                                    uint32_t levels) {
+                                    uint32_t levels, bool target) {
     SDL_GPUTextureCreateInfo info = {
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-        .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (levels > 1 ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0),
+        .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (levels > 1 || target ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0),
         .width = width,
         .height = height,
         .layer_count_or_depth = 1,
@@ -222,6 +232,52 @@ bool bsdl_update_texture(SDL_GPUDevice *device, SDL_GPUTexture *texture, uint32_
     }
     if (transfer) SDL_ReleaseGPUTransferBuffer(device, transfer);
     return ok;
+}
+
+/* Records clearing the texture's full size to transparent. */
+bool bsdl_clear_texture(SDL_GPUCommandBuffer *cmd, uint64_t texture) {
+    SDL_GPUColorTargetInfo target = {
+        .texture = (SDL_GPUTexture *)(uintptr_t)texture,
+        .load_op = SDL_GPU_LOADOP_CLEAR,
+        .store_op = SDL_GPU_STOREOP_STORE,
+    };
+    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &target, 1, NULL);
+    if (!pass) return false;
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+/* Records copying every region's pixels, which start at its offset in `pixels`. The caller checks
+ * the regions. */
+bool bsdl_upload_regions(SDL_GPUCommandBuffer *cmd, SDL_GPUDevice *device,
+                         const bsdl_region *regions, size_t count, const uint8_t *pixels,
+                         size_t size) {
+    SDL_GPUTransferBufferCreateInfo info = {
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = (uint32_t)size,
+    };
+    SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer(device, &info);
+    if (!transfer) return false;
+    void *mapped = SDL_MapGPUTransferBuffer(device, transfer, false);
+    if (mapped) {
+        memcpy(mapped, pixels, size);
+        SDL_UnmapGPUTransferBuffer(device, transfer);
+        SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+        for (size_t i = 0; i < count; i++) {
+            SDL_GPUTextureTransferInfo src = {.transfer_buffer = transfer,
+                                              .offset = regions[i].offset};
+            SDL_GPUTextureRegion dst = {.texture = (SDL_GPUTexture *)(uintptr_t)regions[i].texture,
+                                        .x = regions[i].x,
+                                        .y = regions[i].y,
+                                        .w = regions[i].width,
+                                        .h = regions[i].height,
+                                        .d = 1};
+            SDL_UploadToGPUTexture(pass, &src, &dst, false);
+        }
+        SDL_EndGPUCopyPass(pass);
+    }
+    SDL_ReleaseGPUTransferBuffer(device, transfer);
+    return mapped != NULL;
 }
 
 SDL_GPUSampler *bsdl_create_sampler(SDL_GPUDevice *device, bool linear) {

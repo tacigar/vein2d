@@ -234,3 +234,25 @@ test "a texture drawn small averages its pixels, also after an update" {
         assert pixel(render(mut r, list)?, 8, 8) == (255, 255, 255)
     }
 }
+
+@target(os: "macos")
+test "updates wait for the next frame, and those of a released texture are dropped" {
+    provide { sdl3.Sdl } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = offscreen()?
+        defer Renderer.close(move r)
+        let gone = r.add_blank(4, 4, .{})?
+        let t = r.add_blank(4, 4, .{})?
+        r.update_premultiplied(gone.id, 0, 0, 1, 1, [255, 255, 255, 255])?
+        r.update_premultiplied(t.id, 1, 0, 2, 1, [255, 0, 0, 255, 0, 255, 0, 255])?
+        r.update_premultiplied(t.id, 0, 3, 1, 1, [0, 0, 255, 255])?
+        assert (try r.update_premultiplied(t.id, 3, 0, 2, 1, Vec.filled<u8>(8, 0))) is .Err(_)
+        r.release_texture(gone.id)
+        let list = vein2d.DrawList.new()
+        list.push(vein2d.Sprite { anchor_x: 0.0, anchor_y: 0.0, ..t.sprite() }, vein2d.Transform {})
+        let p = render(mut r, list)?
+        assert pixel(p, 0, 0) == (0, 0, 0) && pixel(p, 1, 0) == (255, 0, 0) && pixel(p, 2, 0) == (0, 255, 0)
+        assert pixel(p, 0, 3) == (0, 0, 255) && pixel(p, 3, 3) == (0, 0, 0)
+    }
+}
