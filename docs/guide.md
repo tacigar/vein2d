@@ -280,6 +280,20 @@ blood pkg add image
 | 枠の中だけ見せる | `Node { clip: .Some(vein2d.Clip { rect: ..., radius: 12.0 }) }` |
 | 重なったものを1枚の絵として薄くする | `Node { alpha: 0.5, fade_as_one: true }` |
 
+## 音を鳴らす
+
+音は `vein2d` ではなく `sdl3` の機能です。`sdl3.init()` の後に `Speaker` を開きます。
+
+```blood
+let speaker = sdl3.Speaker.open()?
+defer sdl3.Speaker.close(move speaker)
+let hit = sdl3.decode_wav(std.sys.Fs.read("hit.wav")?, .Mono)?
+let song = sdl3.decode_wav(std.sys.Fs.read("song.wav")?, .Stereo)?
+
+speaker.start_music(song, .Stereo, volume: 0.6)?   // 止めるまで繰り返す
+speaker.play(hit, volume: 0.8, pitch: 1.2)?        // 重ねて鳴らせる
+```
+
 ## 速く保つには
 
 - ものがたくさんある世界では、まとまりごとに親ノードを作り、`extent` に全体を囲む四角を入れます。画面の外にあるまとまりは、まるごと飛ばされます。
@@ -298,4 +312,4 @@ blood pkg add image
 | `shuffle` | たくさんのものを並び替える |
 | `slime` | 画像のコマ送り |
 | `crowd` | 3600枚のカードを動き回る |
-| `meadow` | 効果音つきの小さなゲーム。キーを押している間だけ歩く、カメラが追いかける、手前と奥の重なり |
+| `meadow` | 効果音とBGMつきの小さなゲーム。キーを押している間だけ歩く、カメラが追いかける、手前と奥の重なり |
