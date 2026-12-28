@@ -46,6 +46,11 @@ blood build sprites.main -o build/sprites && ./build/sprites 100000 600
 blood build crowd.main -o build/crowd && ./build/crowd bench
 ```
 
+## Before a push
+
+`git config core.hooksPath .githooks`, once per clone, makes `git push` run `blood check`, `blood lint`
+and `blood test` on the pushed commit first, and stop if one fails.
+
 ## Drawing fast
 
 - Call `DrawList.set_bounds` with the window's size, so that whatever is outside isn't drawn.

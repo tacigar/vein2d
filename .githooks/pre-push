@@ -1,0 +1,35 @@
+#!/bin/sh
+# Refuses a push whose commits don't pass `blood check`, `blood lint` and `blood test`.
+# Turn it on once per clone:  git config core.hooksPath .githooks
+# Skip it for one push:       git push --no-verify
+#
+# It checks the pushed commit itself in a copy, build/pre-push, so changes that aren't committed
+# neither hide a problem nor cause one. The copy is kept because its cache makes the next run faster.
+set -eu
+PATH="$PATH:$HOME/.blood/bin"
+root=$(git rev-parse --show-toplevel)
+# Git sets these for hooks, and they would point the commands in the copy back here.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+copy="$root/build/pre-push"
+log="$root/build/pre-push.log"
+
+command -v blood >/dev/null || { echo "pre-push: blood not found" >&2; exit 1; }
+mkdir -p "$root/build"
+checked=""
+while read -r _ commit _ _; do
+    # All zeros when a branch is deleted.
+    case "$commit" in *[!0]*) ;; *) continue ;; esac
+    case "$checked" in *"$commit"*) continue ;; esac
+    checked="$checked $commit"
+    [ -d "$copy/.git" ] || git clone --quiet --shared --no-checkout "$root" "$copy"
+    git -C "$copy" checkout --quiet --force --detach "$commit"
+    git -C "$copy" clean --quiet -fd
+    for step in check lint test; do
+        if ! (cd "$copy" && blood "$step" </dev/null) >"$log" 2>&1; then
+            tail -n 40 "$log" >&2
+            echo "pre-push: blood $step failed for $(git -C "$copy" rev-parse --short "$commit"), so nothing was pushed" >&2
+            exit 1
+        fi
+    done
+    echo "pre-push: $(git -C "$copy" rev-parse --short "$commit") passed. $(tail -n 1 "$log")" >&2
+done
