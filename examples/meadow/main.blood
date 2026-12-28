@@ -118,7 +118,9 @@ priv fn play(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } 
                 speaker.play(sounds.done, volume: loudness)?
             }
         }
-        if view.show_slime(mut scene, world, dx != 0.0 || dy != 0.0, seconds) { speaker.play(sounds.hop, volume: loudness)? }
+        let hopped = view.show_slime(mut scene, world, dx != 0.0 || dy != 0.0, seconds)
+        if hopped { speaker.play(sounds.hop, volume: loudness)? }
+        view.show_particles(mut scene, world, hopped, seconds)
         motions.step(mut scene, seconds)
 
         let (width, height) = window.size()?

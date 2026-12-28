@@ -31,7 +31,30 @@ pub struct View {
     priv sheet: vein2d.Texture
     /// How far through a hop the slime is, from 0 to 1.
     priv hop: f32
+    /// Puffs of dust under the slime, glints on the water and sparks from gathered drops.
+    priv dust: Cloud
+    priv glints: Cloud
+    priv sparks: Cloud
+    /// The middles of all water tiles, and the one to glint next.
+    priv water: Vec<Spot>
+    priv next_water: u64
 }
+
+/// Particles with the node that shows them.
+priv struct Cloud { node: vein2d.NodeId, particles: vein2d.Particles }
+
+priv fn add_cloud(mut scene: vein2d.Scene, parent: vein2d.NodeId, look: vein2d.Look) -> Cloud {
+    Cloud { node: scene.add(parent, vein2d.Node {}), particles: vein2d.Particles.new(look) }
+}
+
+priv fn fly(mut c: Cloud, mut scene: vein2d.Scene, seconds: f32) {
+    if !scene.contains(c.node) { return }
+    c.particles.step(seconds)
+    scene.update(c.node) { mut n => c.particles.show(mut n) }
+}
+
+/// Glints on the water per second, over the whole map.
+priv const GLINTS: f32 = 60.0
 
 /// A group for what belongs to one row. The whole row is skipped while it is off the screen, so
 /// nothing in it may reach further than its extent.
@@ -85,6 +108,8 @@ pub fn View.new(mut scene: vein2d.Scene, w: World, sheet: vein2d.Texture) -> Vie
     add_ground(mut scene, world, w, 0.0, GRASS_DARK) { column, row => (column + row) % 2 == 0 }
     add_ground(mut scene, world, w, 9.0, SAND) { column, row => w.tile(column, row) == .Water }
     add_ground(mut scene, world, w, 3.0, WATER) { column, row => w.tile(column, row) == .Water }
+    let glints = add_cloud(mut scene, world, vein2d.Look { radius: 2.2, end_radius: 0.5, color: vein2d.Color { r: 0.85, g: 0.96, b: 1.0, a: 0.9 }, end_color: vein2d.Color { a: 0.0 }, fade_in: 0.3 })
+    let dust = add_cloud(mut scene, world, vein2d.Look { radius: 3.0, end_radius: 9.0, color: vein2d.Color { r: 0.93, g: 0.95, b: 0.78, a: 0.85 }, end_color: vein2d.Color { r: 0.93, g: 0.95, b: 0.78, a: 0.0 }, softness: 0.7, drag: 4.0 })
 
     let rows: Vec<vein2d.NodeId> = []
     for row in 0..w.rows {
@@ -102,11 +127,18 @@ pub fn View.new(mut scene: vein2d.Scene, w: World, sheet: vein2d.Texture) -> Vie
         let _ = scene.add(drop, vein2d.Node { x: -3.0, y: -17.0, shape: .Some(vein2d.Shape.circle(2.5, vein2d.Color {})) })
         drops.push(drop)
     }
+    let sparks = add_cloud(mut scene, world, vein2d.Look { radius: 4.0, end_radius: 0.5, color: vein2d.Color { r: 0.95, g: 1.0, b: 1.0 }, end_color: vein2d.Color { r: 0.3, g: 0.75, b: 1.0, a: 0.2 }, pull_y: 260.0, drag: 2.5 })
+    let water: Vec<Spot> = []
+    for row in 0..w.rows {
+        for column in 0..w.columns {
+            if w.tile(column, row) == .Water { water.push(Spot { x: (column.to_f32() + 0.5) * TILE, y: (row.to_f32() + 0.5) * TILE }) }
+        }
+    }
     let row = (w.slime.y / TILE).to_u64()
     let slime = scene.add(rows[row], vein2d.Node { x: w.slime.x, y: w.slime.y })
     let _ = scene.add(slime, shadow(40.0))
     let body = scene.add(slime, vein2d.Node { scale_x: PIXEL, scale_y: PIXEL })
-    let v = View { world, rows, row, slime, body, drops, sheet, hop: 0.0 }
+    let v = View { world, rows, row, slime, body, drops, sheet, hop: 0.0, dust, glints, sparks, water, next_water: 0 }
     let _ = v.show_slime(mut scene, w, false, 0.0)
     v
 }
@@ -147,12 +179,29 @@ pub fn View.show_slime(mut v: View, mut scene: vein2d.Scene, w: World, walks: bo
     v.hop > 0.0 && (before == 0.0 || v.hop < before)
 }
 
-/// Lets a gathered drop swell and fade.
-pub fn View.gather(v: View, scene: vein2d.Scene, mut motions: vein2d.Motions, drop: u64) {
+/// Lets the dust, the glints and the sparks fly. `hopped` tells whether the slime just took off.
+pub fn View.show_particles(mut v: View, mut scene: vein2d.Scene, w: World, hopped: bool, seconds: f32) {
+    if hopped { v.dust.particles.emit(7, .{ x: w.slime.x, y: w.slime.y + 2.0, width: 22.0, height: 4.0, max_speed: 45.0, min_seconds: 0.3, max_seconds: 0.55, vary: 0.4 }) }
+    if v.water.len() > 0 {
+        // A step that shares no factor with the number of tiles visits them all, seemingly at random.
+        let at = v.water[v.next_water % v.water.len()]
+        let before = v.glints.particles.len()
+        v.glints.particles.pour(GLINTS, seconds, .{ x: at.x, y: at.y, width: TILE, height: TILE, min_seconds: 0.6, max_seconds: 1.4, vary: 0.5 })
+        if v.glints.particles.len() > before { v.next_water += 7919 }
+    }
+    fly(mut v.dust, mut scene, seconds)
+    fly(mut v.glints, mut scene, seconds)
+    fly(mut v.sparks, mut scene, seconds)
+}
+
+/// Lets a gathered drop swell and fade, and throws sparks.
+pub fn View.gather(mut v: View, scene: vein2d.Scene, mut motions: vein2d.Motions, drop: u64) {
     let node = v.drops[drop]
     if !scene.contains(node) { return }
     motions.scale_to(scene, node, 1.8, .{ seconds: 0.35 })
     motions.animate(scene, node, .Alpha, 0.0, .{ seconds: 0.35 })
+    let at = scene.node(node)
+    v.sparks.particles.emit(26, .{ x: at.x, y: at.y - 14.0, angle: -1.5708, spread: 4.5, min_speed: 60.0, max_speed: 230.0, min_seconds: 0.4, max_seconds: 0.9, vary: 0.5 })
 }
 
 /// Brings all drops back.
