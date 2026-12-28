@@ -137,3 +137,33 @@ test "a released texture can't be drawn, even after another takes its place" {
         assert pixel(render(mut r, list)?, 16, 16) == (0, 0, 255)
     }
 }
+
+@target(os: "macos")
+test "shapes have sharp straight edges, round corners and an outline inside the edge" {
+    provide { sdl3.Sdl } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = offscreen()?
+        defer Renderer.close(move r)
+        let red = vein2d.Color { r: 1.0, g: 0.0, b: 0.0 }
+        let blue = vein2d.Color { r: 0.0, g: 0.0, b: 1.0 }
+        let list = vein2d.DrawList.new()
+        list.push_shape(vein2d.Shape { width: 10.0, height: 8.0, fill: red }, vein2d.Transform.at(8.0, 8.0))
+        // Scaled up from 8 points across, to check that the outline scales too.
+        list.push_shape(
+            vein2d.Shape { border: 1.0, border_color: blue, ..vein2d.Shape.circle(4.0, red) },
+            vein2d.Transform.from_parts(22.0, 22.0, 0.0, 2.0, 2.0),
+        )
+        assert list.batches().len() == 1
+        let p = render(mut r, list)?
+        // x 3 to 13 and y 4 to 12, with nothing blurred across the edge.
+        assert pixel(p, 3, 4) == (255, 0, 0) && pixel(p, 12, 11) == (255, 0, 0)
+        assert pixel(p, 2, 8) == (0, 0, 0) && pixel(p, 13, 8) == (0, 0, 0)
+        assert pixel(p, 8, 3) == (0, 0, 0) && pixel(p, 8, 12) == (0, 0, 0)
+        // The circle: middle, outline, and the empty corner of its box.
+        assert pixel(p, 22, 22) == (255, 0, 0)
+        let (outline_red, _, outline_blue) = pixel(p, 15, 22)
+        assert outline_blue > 200 && outline_red < 60
+        assert pixel(p, 15, 15) == (0, 0, 0)
+    }
+}

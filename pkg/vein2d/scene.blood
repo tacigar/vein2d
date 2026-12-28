@@ -10,7 +10,7 @@ pub struct NodeId {
 }
 
 /// What a node looks like. Position, rotation, scale, alpha and visibility also apply to
-/// everything below it. A node with neither sprite nor label is a group.
+/// everything below it. A node with nothing to show is a group.
 @derive(Eq, Show)
 pub struct Node {
     /// Where the node's origin sits, in its parent's coordinates.
@@ -26,10 +26,24 @@ pub struct Node {
     visible: bool = true
     /// Whether `Scene.hit` can find this node or anything below it.
     touchable: bool = true
-    /// Drawn behind the node's children.
+    /// Drawn first, behind the sprite, the label and the children.
+    shape: Option<Shape> = .None
     sprite: Option<Sprite> = .None
     /// Drawn over the sprite and behind the children.
     label: Option<Label> = .None
+}
+
+/// A straight line with round ends.
+pub fn Node.line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, color: Color) -> Node {
+    let dx = x2 - x1
+    let dy = y2 - y1
+    let length = std.f32.sqrt(dx * dx + dy * dy)
+    Node {
+        x: (x1 + x2) / 2.0
+        y: (y1 + y2) / 2.0
+        rotation: if length > 0.0 { std.f32.atan2(dy, dx) } else { 0.0 }
+        shape: .Some(Shape { width: length + thickness, height: thickness, radius: thickness / 2.0, fill: color })
+    }
 }
 
 pub fn Node.transform(n: Node) -> Transform { Transform.from_parts(n.x, n.y, n.rotation, n.scale_x, n.scale_y) }
@@ -174,7 +188,7 @@ pub fn Scene.to_local(s: Scene, id: NodeId, x: f32, y: f32) -> Option<(f32, f32)
     s.world_transform(id).unapply(x, y)
 }
 
-/// The frontmost node whose sprite or label covers `(x, y)` in the scene's coordinates. Skips what `draw`
+/// The frontmost node whose shape, sprite or label covers `(x, y)` in the scene's coordinates. Skips what `draw`
 /// skips, and nodes that aren't touchable. To ask about a group, use `is_within` on the result.
 pub fn Scene.hit(s: Scene, x: f32, y: f32) -> Option<NodeId> { hit_below(s, s.root, Transform {}, x, y) }
 
@@ -188,6 +202,7 @@ priv fn hit_below(s: Scene, id: NodeId, parent: Transform, x: f32, y: f32) -> Op
         if hit_below(s, child, t, x, y) is .Some(found) { return .Some(found) }
     }
     let .Some((px, py)) = t.unapply(x, y) else { return .None }
+    if entry.node.shape is .Some(shape) && shape.covers(px, py) { return .Some(id) }
     if entry.node.sprite is .Some(sprite) && sprite.covers(px, py) { return .Some(id) }
     if entry.node.label is .Some(label) && covers(px, py, label.width, label.height, label.anchor_x, label.anchor_y) {
         return .Some(id)
@@ -195,12 +210,12 @@ priv fn hit_below(s: Scene, id: NodeId, parent: Transform, x: f32, y: f32) -> Op
     .None
 }
 
-/// Adds every visible sprite to `list`, parents behind children and earlier children behind later
+/// Adds everything visible to `list`, parents behind children and earlier children behind later
 /// ones.
 pub fn Scene.draw(s: Scene, mut list: DrawList) { draw_below(s, s.root, Transform {}, 1.0, mut list) }
 
 priv fn faded(s: Sprite, alpha: f32) -> Sprite {
-    Sprite { tint: Color { a: s.tint.a * alpha, ..s.tint }, ..s }
+    Sprite { tint: s.tint.faded(alpha), ..s }
 }
 
 priv fn draw_below(s: Scene, id: NodeId, parent: Transform, parent_alpha: f32, mut list: DrawList) {
@@ -208,6 +223,13 @@ priv fn draw_below(s: Scene, id: NodeId, parent: Transform, parent_alpha: f32, m
     let alpha = parent_alpha * entry.node.alpha
     if !entry.node.visible || alpha <= 0.0 { return }
     let t = entry.node.transform().within(parent)
+    if entry.node.shape is .Some(shape) {
+        list.push_shape(Shape {
+            fill: shape.fill.faded(alpha)
+            border_color: shape.border_color.faded(alpha)
+            ..shape
+        }, t)
+    }
     if entry.node.sprite is .Some(sprite) { list.push(faded(sprite, alpha), t) }
     if entry.node.label is .Some(label) {
         let corner = Transform.at(-label.anchor_x * label.width, -label.anchor_y * label.height).within(t)

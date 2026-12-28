@@ -1,4 +1,4 @@
-/// Sprites that turn into batched draw commands. This package never talks to a window or a GPU:
+/// Sprites and shapes that turn into batched draw commands. This package never talks to a window or a GPU:
 /// a backend such as `vein2d.sdl` reads a `DrawList` and draws it.
 ///
 /// Coordinates are in points with the origin at the top left, `x` to the right and `y` down.
@@ -8,6 +8,9 @@ namespace vein2d
 /// Straight (not premultiplied) color with components from 0 to 1.
 @derive(Copy, Eq, Show)
 pub struct Color { r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0, a: f32 = 1.0 }
+
+/// The color with its alpha multiplied by `alpha`.
+pub fn Color.faded(c: Color, alpha: f32) -> Color { Color { a: c.a * alpha, ..c } }
 
 @derive(Copy, Eq, Show)
 pub struct Rect { x: f32, y: f32, w: f32, h: f32 }
@@ -111,16 +114,52 @@ pub struct Label {
     anchor_y: f32 = 0.0
 }
 
-/// Consecutive instances that share a texture, drawn with one call.
+/// A rectangle, rounded rectangle or circle with smooth edges at any scale.
 @derive(Copy, Eq, Show)
-pub struct Batch { texture: TextureId, first: u32, count: u32 }
+pub struct Shape {
+    width: f32
+    height: f32
+    /// Corner radius, at most half the shorter side.
+    radius: f32 = 0.0
+    fill: Color = Color {}
+    /// Thickness of the outline, which lies inside the edge. 0 for none.
+    border: f32 = 0.0
+    border_color: Color = Color {}
+    /// As for `Sprite`.
+    anchor_x: f32 = 0.5
+    anchor_y: f32 = 0.5
+}
 
-/// Floats per instance in `DrawList.instances`, in this order: the sprite's width vector (2), its
-/// height vector (2), its top-left corner (2), its uv rectangle (4) and its tint (4).
-pub const INSTANCE_FLOATS: u64 = 14
+pub fn Shape.circle(radius: f32, fill: Color) -> Shape {
+    Shape { width: radius * 2.0, height: radius * 2.0, radius, fill }
+}
 
-/// One frame's sprites in back-to-front order. Reuse it with `clear` so that a steady scene stops
-/// allocating.
+priv fn Shape.corner(s: Shape) -> f32 {
+    std.num.clamp(s.radius, 0.0, std.num.max(std.num.min(s.width, s.height) / 2.0, 0.0))
+}
+
+/// Whether `(x, y)` is inside the outline, in the coordinates of the node that shows the shape. The
+/// corners cut off by `radius` don't count.
+pub fn Shape.covers(s: Shape, x: f32, y: f32) -> bool {
+    if !covers(x, y, s.width, s.height, s.anchor_x, s.anchor_y) { return false }
+    let r = s.corner()
+    let across = std.f32.abs(x + (s.anchor_x - 0.5) * s.width) - s.width / 2.0 + r
+    let down = std.f32.abs(y + (s.anchor_y - 0.5) * s.height) - s.height / 2.0 + r
+    across <= 0.0 || down <= 0.0 || across * across + down * down <= r * r
+}
+
+/// Consecutive instances drawn with one call. Shapes don't read a texture, so they join any batch;
+/// `texture` is `.None` for a batch of shapes alone.
+@derive(Copy, Eq, Show)
+pub struct Batch { texture: Option<TextureId>, first: u32, count: u32 }
+
+/// Floats per instance in `DrawList.instances`, in this order: the width vector (2), the height
+/// vector (2), the top-left corner (2), the uv rectangle (4), the tint (4), then for a shape its
+/// width, height, corner radius and outline thickness (0 to fill it). The radius is -1 for a sprite.
+pub const INSTANCE_FLOATS: u64 = 18
+
+/// One frame's sprites and shapes in back-to-front order. Reuse it with `clear` so that a steady
+/// scene stops allocating.
 pub struct DrawList { priv data: Vec<f32>, priv batches: Vec<Batch> }
 
 pub fn DrawList.new() -> DrawList { DrawList { data: [], batches: [] } }
@@ -134,31 +173,71 @@ pub fn DrawList.clear(mut l: DrawList) {
 /// Draws `s` on top of everything already in the list. It joins the last batch when the texture is
 /// the same, and never reorders sprites to make a batch longer.
 pub fn DrawList.push(mut l: DrawList, s: Sprite, t: Transform) {
+    l.join(.Some(s.texture))
     let ux = t.a * s.width
     let uy = t.b * s.width
     let vx = t.c * s.height
     let vy = t.d * s.height
-    let floats: [f32; 14] = [
+    let floats: [f32; 18] = [
         ux, uy, vx, vy,
         t.x - ux * s.anchor_x - vx * s.anchor_y, t.y - uy * s.anchor_x - vy * s.anchor_y,
         s.uv.x, s.uv.y, s.uv.w, s.uv.h,
         s.tint.r, s.tint.g, s.tint.b, s.tint.a,
+        0.0, 0.0, -1.0, 0.0,
     ]
-    let first = l.len().to_u32()
     for f in floats { l.data.push(f) }
-
-    let n = l.batches.len()
-    if n > 0 && l.batches[n - 1].texture == s.texture {
-        l.batches[n - 1].count += 1
-    } else {
-        l.batches.push(Batch { texture: s.texture, first, count: 1 })
-    }
 }
 
-/// How many sprites are in the list.
+/// Draws `s` on top of everything already in the list, as one instance for the fill and one for the
+/// outline. Invisible parts are left out.
+pub fn DrawList.push_shape(mut l: DrawList, s: Shape, t: Transform) {
+    if s.width <= 0.0 || s.height <= 0.0 { return }
+    let r = s.corner()
+    let border = std.num.clamp(s.border, 0.0, std.num.min(s.width, s.height) / 2.0)
+    let outlined = border > 0.0 && s.border_color.a > 0.0
+    if s.fill.a > 0.0 {
+        // Stop the fill under the middle of the outline, so that it doesn't tint the outer edge.
+        let inset = if outlined { border / 2.0 } else { 0.0 }
+        l.push_outline(s, t, inset, std.num.max(r - inset, 0.0), 0.0, s.fill)
+    }
+    if outlined { l.push_outline(s, t, 0.0, r, border, s.border_color) }
+}
+
+/// One instance for `s` shrunk by `inset` on every side.
+priv fn DrawList.push_outline(mut l: DrawList, s: Shape, t: Transform, inset: f32, radius: f32, thickness: f32, color: Color) {
+    let width = s.width - inset * 2.0
+    let height = s.height - inset * 2.0
+    if width <= 0.0 || height <= 0.0 { return }
+    l.join(.None)
+    let (x, y) = t.apply(inset - s.width * s.anchor_x, inset - s.height * s.anchor_y)
+    let floats: [f32; 18] = [
+        t.a * width, t.b * width, t.c * height, t.d * height, x, y,
+        0.0, 0.0, 0.0, 0.0,
+        color.r, color.g, color.b, color.a,
+        width, height, radius, thickness,
+    ]
+    for f in floats { l.data.push(f) }
+}
+
+/// Counts one more instance, in the last batch if its texture suits.
+@inline
+priv fn DrawList.join(mut l: DrawList, texture: Option<TextureId>) {
+    let n = l.batches.len()
+    if n > 0 {
+        let last = l.batches[n - 1].texture
+        if texture is .None || last is .None || last == texture {
+            if last is .None { l.batches[n - 1].texture = texture }
+            l.batches[n - 1].count += 1
+            return
+        }
+    }
+    l.batches.push(Batch { texture, first: l.len().to_u32(), count: 1 })
+}
+
+/// How many instances are in the list: one for each sprite, and up to two for each shape.
 pub fn DrawList.len(l: DrawList) -> u64 { l.data.len() / INSTANCE_FLOATS }
 
-/// `INSTANCE_FLOATS` floats per sprite.
+/// `INSTANCE_FLOATS` floats per instance.
 pub fn DrawList.instances(l: DrawList) -> [f32] { l.data.view_of() }
 
 pub fn DrawList.batches(l: DrawList) -> [Batch] { l.batches.view_of() }

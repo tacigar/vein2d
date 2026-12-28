@@ -11,7 +11,7 @@ priv fn mark(raw: u64) -> Option<Sprite> {
 priv fn order(s: Scene) -> Vec<u64> {
     let list = DrawList.new()
     s.draw(mut list)
-    [b.texture.raw for b in list.batches()]
+    [(b.texture ?? TextureId { raw: 99 }).raw for b in list.batches()]
 }
 
 test "children follow their parent's position, rotation and scale" {
@@ -173,7 +173,24 @@ test "a label's parts follow the node, its anchor and its alpha, and its whole b
     let d = list.instances()
     assert list.len() == 2 && list.batches().len() == 1
     assert close(d[4], 80.0) && close(d[5], 51.0) && close(d[13], 0.5)
-    assert close(d[14 + 4], 112.0) && close(d[14], 8.0)
+    assert close(d[18 + 4], 112.0) && close(d[18], 8.0)
     // Between the letters, and just past the end.
     assert s.hit(100.0, 55.0) == .Some(id) && s.hit(121.0, 55.0) == .None
+}
+
+test "a line runs between its points and can be hit along the way" {
+    let s = Scene.new()
+    let line = s.add(s.root(), Node.line(10.0, 10.0, 40.0, 50.0, 4.0, Color {}))
+    assert s.hit(25.0, 30.0) == .Some(line) && s.hit(11.0, 11.0) == .Some(line) && s.hit(39.0, 49.0) == .Some(line)
+    assert s.hit(10.0, 50.0) == .None && s.hit(44.0, 55.0) == .None
+}
+
+test "a node draws its shape, then its sprite, all faded alike" {
+    let s = Scene.new()
+    let _ = s.add(s.root(), Node { alpha: 0.5, shape: .Some(Shape { width: 6.0, height: 6.0 }), sprite: mark(1) })
+    let list = DrawList.new()
+    s.draw(mut list)
+    let d = list.instances()
+    assert list.len() == 2 && list.batches().len() == 1
+    assert d[0] == 6.0 && d[13] == 0.5 && d[18] == 2.0 && d[31] == 0.5
 }

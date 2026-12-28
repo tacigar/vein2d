@@ -31,7 +31,7 @@ test "the anchor lands on the transform's origin" {
     let d = l.instances()
     assert d[0] == 10.0 && d[1] == 0.0 && d[2] == 0.0 && d[3] == 20.0
     assert d[4] == 95.0 && d[5] == 90.0
-    assert d[18] == 100.0 && d[19] == 80.0
+    assert d[22] == 100.0 && d[23] == 80.0
 }
 
 test "only neighbours with the same texture share a batch" {
@@ -39,9 +39,9 @@ test "only neighbours with the same texture share a batch" {
     for texture in [A, A, B, A] { l.push(sprite(texture), Transform {}) }
     let batches = l.batches()
     assert batches.len() == 3
-    assert batches[0] == Batch { texture: A, first: 0, count: 2 }
-    assert batches[1] == Batch { texture: B, first: 2, count: 1 }
-    assert batches[2] == Batch { texture: A, first: 3, count: 1 }
+    assert batches[0] == Batch { texture: .Some(A), first: 0, count: 2 }
+    assert batches[1] == Batch { texture: .Some(B), first: 2, count: 1 }
+    assert batches[2] == Batch { texture: .Some(A), first: 3, count: 1 }
 }
 
 priv fn fill(mut l: DrawList) {
@@ -76,4 +76,39 @@ test "part cuts a frame out of a sheet by pixels" {
         uv: Rect { x: 0.25, y: 0.25, w: 0.25, h: 0.75 }
     }
     assert sheet.sprite() == sheet.part(Rect { x: 0.0, y: 0.0, w: 64.0, h: 32.0 })
+}
+
+test "shapes join any batch and take on its texture" {
+    let l = DrawList.new()
+    let square = Shape { width: 4.0, height: 4.0 }
+    l.push_shape(square, Transform {})
+    assert l.batches() == [Batch { texture: .None, first: 0, count: 1 }]
+    l.push(sprite(A), Transform {})
+    l.push_shape(square, Transform {})
+    l.push(sprite(A), Transform {})
+    assert l.batches() == [Batch { texture: .Some(A), first: 0, count: 4 }]
+    l.push(sprite(B), Transform {})
+    assert l.batches().len() == 2 && l.batches()[1].first == 4
+}
+
+test "an outlined shape is a fill and an outline, and invisible parts are left out" {
+    let l = DrawList.new()
+    let button = Shape { width: 20.0, height: 10.0, radius: 50.0, border: 2.0 }
+    l.push_shape(button, Transform.at(100.0, 100.0))
+    let d = l.instances()
+    assert l.len() == 2
+    // The fill is 1 smaller on each side, and the radius is cut down to half the height.
+    assert d[4] == 91.0 && d[5] == 96.0 && d[14] == 18.0 && d[15] == 8.0 && d[16] == 4.0 && d[17] == 0.0
+    assert d[22] == 90.0 && d[32] == 20.0 && d[34] == 5.0 && d[35] == 2.0
+    l.clear()
+    l.push_shape(Shape { fill: Color { a: 0.0 }, border: 0.0, ..button }, Transform {})
+    l.push_shape(Shape { width: 0.0, height: 5.0 }, Transform {})
+    assert l.len() == 0 && l.batches().is_empty()
+}
+
+test "a circle covers its middle but not the corners of its box" {
+    let c = Shape { anchor_x: 0.0, anchor_y: 0.0, ..Shape.circle(10.0, Color {}) }
+    assert c.covers(10.0, 10.0) && c.covers(1.0, 10.0) && c.covers(4.0, 4.0)
+    assert !c.covers(1.0, 1.0) && !c.covers(19.0, 19.0) && !c.covers(21.0, 10.0)
+    assert Shape { width: 20.0, height: 20.0 }.covers(9.0, 9.0)
 }
