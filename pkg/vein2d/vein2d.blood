@@ -86,9 +86,29 @@ pub struct Sprite {
 /// Whether the sprite's rectangle covers `(x, y)`, in the coordinates of the node that shows it.
 /// Transparent pixels count.
 pub fn Sprite.covers(s: Sprite, x: f32, y: f32) -> bool {
-    let across = x / s.width + s.anchor_x
-    let down = y / s.height + s.anchor_y
+    covers(x, y, s.width, s.height, s.anchor_x, s.anchor_y)
+}
+
+priv fn covers(x: f32, y: f32, width: f32, height: f32, anchor_x: f32, anchor_y: f32) -> bool {
+    let across = x / width + anchor_x
+    let down = y / height + anchor_y
     across >= 0.0 && across < 1.0 && down >= 0.0 && down < 1.0
+}
+
+/// A sprite at a fixed place in a `Label`: `x` and `y` are where its anchor goes, from the label's
+/// top left.
+@derive(Copy, Eq, Show)
+pub struct Placed { sprite: Sprite, x: f32, y: f32 }
+
+/// Many sprites that belong together, such as the letters of a text. `vein2d.text` makes them.
+@derive(Eq, Show)
+pub struct Label {
+    parts: Vec<Placed>
+    width: f32
+    height: f32
+    /// The point of the label that lands on the node's origin, as a fraction of its size.
+    anchor_x: f32 = 0.0
+    anchor_y: f32 = 0.0
 }
 
 /// Consecutive instances that share a texture, drawn with one call.

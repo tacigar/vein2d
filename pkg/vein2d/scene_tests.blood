@@ -157,3 +157,23 @@ test "hit skips nodes that are hidden, faded out, flat or not touchable" {
     }
     assert s.hit(0.0, 0.0) == .None
 }
+
+test "a label's parts follow the node, its anchor and its alpha, and its whole box can be hit" {
+    let letter = Sprite { texture: TextureId { raw: 0 }, width: 4.0, height: 6.0, anchor_x: 0.0, anchor_y: 0.0 }
+    let label = Label {
+        parts: [Placed { sprite: letter, x: 0.0, y: 1.0 }, Placed { sprite: letter, x: 16.0, y: 1.0 }]
+        width: 20.0
+        height: 10.0
+        anchor_x: 0.5
+    }
+    let s = Scene.new()
+    let id = s.add(s.root(), Node { x: 100.0, y: 50.0, scale_x: 2.0, alpha: 0.5, label: .Some(label) })
+    let list = DrawList.new()
+    s.draw(mut list)
+    let d = list.instances()
+    assert list.len() == 2 && list.batches().len() == 1
+    assert close(d[4], 80.0) && close(d[5], 51.0) && close(d[13], 0.5)
+    assert close(d[14 + 4], 112.0) && close(d[14], 8.0)
+    // Between the letters, and just past the end.
+    assert s.hit(100.0, 55.0) == .Some(id) && s.hit(121.0, 55.0) == .None
+}
