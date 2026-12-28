@@ -1,0 +1,88 @@
+/// Measures drawing without a window. Each time is the median over the frames. "list" turns the
+/// scene into instances, "record" hands them to SDL, and "GPU" is the wait until they are drawn.
+namespace crowd
+
+priv const SIDE: u64 = 60
+priv const WIDTH: u32 = 1200
+priv const HEIGHT: u32 = 800
+
+priv fn median(mut times: Vec<u64>) -> u64 {
+    times.sort()
+    if times.is_empty() { 0 } else { times[times.len() / 2] / 1000 }
+}
+
+/// Draws the scene `frames` times with the camera at `scale`, sliding a little each frame.
+priv fn measure(name: str, scale: f32, frames: u64, mut scene: vein2d.Scene, world: vein2d.NodeId, mut r: vein2d.sdl.Renderer) needs { sdl3.Sdl, std.sys.Host } fails { sdl3.Error } requires scene.contains(world) {
+    let target = r.device().create_target_texture(WIDTH, HEIGHT)?
+    defer r.device().release_texture(move target)
+    let (width, height) = (WIDTH.to_f32(), HEIGHT.to_f32())
+    let list = vein2d.DrawList.new()
+    let list_times: Vec<u64> = []
+    let record_times: Vec<u64> = []
+    let gpu_times: Vec<u64> = []
+    let middle = (SIDE - 1).to_f32() / 2.0 * SPACING
+    for frame in 0..frames {
+        let slide = (frame % 100).to_f32()
+        let start = sdl3.ticks_ns()
+        scene.update(world) { mut n =>
+            n.x = width / 2.0 - middle * scale + slide
+            n.y = height / 2.0 - middle * scale
+            n.scale_x = scale
+            n.scale_y = scale
+        }
+        list.clear()
+        scene.draw(mut list)
+        let listed = sdl3.ticks_ns()
+        let commands = r.device().commands()?
+        let drawn = try r.draw(commands, target.target(), width, height, vein2d.Color { r: 0.1, g: 0.1, b: 0.12 }, list)
+        sdl3.Commands.submit(move commands)?
+        drawn?
+        let recorded = sdl3.ticks_ns()
+        r.device().wait_idle()?
+        list_times.push(listed - start)
+        record_times.push(recorded - listed)
+        gpu_times.push(sdl3.ticks_ns() - recorded)
+    }
+    std.sys.Stdio.eprintln("$name: list ${median(mut list_times)} us, record ${median(mut record_times)} us, GPU ${median(mut gpu_times)} us, ${list.len()} instances, ${list.batches().len()} batches")
+}
+
+priv fn run(frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Host } fails { sdl3.Error, coretext.Error } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let r = vein2d.sdl.Renderer.new(sdl3.Device.open(false)?, sdl3.RGBA8, .Linear)?
+    defer vein2d.sdl.Renderer.close(move r)
+    let font = vein2d.text.Font.system(16.0, 1.0)?
+    defer vein2d.text.Font.close(move font, mut r)
+
+    let scene = vein2d.Scene.new()
+    let world = scene.add(scene.root(), vein2d.Node {})
+    let icons = add_icons(mut r)?
+    add_cards(mut scene, world, SIDE, icons, mut font, mut r)?
+    std.sys.Stdio.eprintln("${scene.len()} nodes, $frames frames")
+    measure("everything visible", 0.08, frames, mut scene, world, mut r)?
+    measure("a few cards visible", 1.0, frames, mut scene, world, mut r)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sdl3.Sdl, coretext.CoreText } {
+        let args = std.os.args()
+        let frames = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { 500 }
+        if frames == 0 {
+            std.sys.Stdio.eprintln("usage: crowd [FRAMES]")
+            return 2
+        }
+        try {
+            run(frames)?
+            0
+        } catch {
+            sdl3.Error { message } => {
+                std.sys.Stdio.eprintln("SDL: $message")
+                1
+            }
+            coretext.Error.BadFont | coretext.Error.Failed => {
+                std.sys.Stdio.eprintln("CoreText couldn't make the text")
+                1
+            }
+        }
+    }
+}
