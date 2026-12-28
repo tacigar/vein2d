@@ -161,3 +161,27 @@ test "mouse events carry their button and position" {
         for event in want { assert seen.contains(event) }
     }
 }
+
+/// The start of `SDL_KeyboardEvent`, padded to the size of an `SDL_Event`.
+@repr(C) @derive(Copy)
+priv struct FakeKey { kind: u32, reserved: u32 = 0, time: u64 = 0, window: u32 = 0, which: u32 = 0, scancode: u32 = 0, key: u32, rest: [u64; 12] = [0; 12] }
+
+priv extern service Pushing {
+    fn push_event(mut event: FakeKey) -> bool = "SDL_PushEvent"
+}
+
+@target(os: "macos")
+test "keys arrive when they go down and when they come up" {
+    provide { Sdl, Pushing } {
+        init()?
+        defer quit()
+        while poll_event() is .Some(_) {}
+        assert Pushing.push_event(mut FakeKey { kind: 0x300, key: KEY_LEFT })
+        assert Pushing.push_event(mut FakeKey { kind: 0x301, key: 'a' })
+        let seen: Vec<Event> = []
+        while poll_event() is .Some(event) {
+            if event is .KeyDown { .. } || event is .KeyUp { .. } { seen.push(event) }
+        }
+        assert seen == [Event.KeyDown { key: KEY_LEFT }, Event.KeyUp { key: 'a' }]
+    }
+}
