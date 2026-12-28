@@ -5,7 +5,7 @@ early experimental stage.
 
 | Package | Role |
 |---|---|
-| `vein2d` | Scene, camera, transforms and batching. Pure Blood, no FFI. |
+| `vein2d` | Scene, camera, motion, transforms and batching. Pure Blood, no FFI. |
 | `vein2d.sdl` | Draws `vein2d` output with SDL3. |
 | `vein2d.text` | Turns text into `vein2d` labels with CoreText. macOS only. |
 | `sdl3` | Standalone SDL3 bindings. Knows nothing about `vein2d`. |
@@ -30,6 +30,7 @@ blood run panel.main             # a button, a switch and a gauge made of shapes
 blood run crowd.main             # 3600 cards to pan and zoom through
 blood run scroll.main            # a scrolling list in a rounded frame
 blood run graph.main             # boxes to drag, joined by curves
+blood run shuffle.main           # tiles that glide from one arrangement to the next
 
 # Without waiting for the display, and with frame times printed at the end:
 blood build sprites.main -o build/sprites && ./build/sprites 100000 600
@@ -71,6 +72,8 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
   blurred shapes or curves. Shapes can be blurred, for shadows and glows; pictures and text can't.
 - Each wrapped line of a right-to-left paragraph takes its direction from its own first letter.
 - Glyphs stay in memory until their font is closed.
+- `Motions` changes a node's place, turn, scale and alpha. For anything else, such as colors, step a
+  `Tween` and set the value yourself.
 - Text that is neither turned nor scaled lines up with the screen's pixels, so it moves in steps of a
   pixel. Set `Label.pixel` to 0 for text that should glide slowly.
 - Enlarged text is sharp only if `Font.sharpen` runs every frame, and up to lines of about 512

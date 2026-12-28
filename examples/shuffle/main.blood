@@ -1,0 +1,121 @@
+/// Tiles glide between a grid, a ring and a wave. Click to go on early, even while they move, and
+/// point at a tile to make it grow. An optional argument stops after that many frames.
+namespace shuffle
+
+priv const COLUMNS: u64 = 12
+priv const COUNT: u64 = 96
+priv const SIZE: f32 = 36.0
+/// Seconds between arrangements.
+priv const PAUSE: f32 = 2.5
+
+/// Where tile `i` belongs, from the middle of the window, and how far it is turned.
+priv fn spot(arrangement: u64, i: u64) -> (f32, f32, f32) {
+    let share = i.to_f32() / COUNT.to_f32()
+    let turn = share * std.f32.PI * 2.0
+    match arrangement % 3 {
+        0 => {
+            let rows = (COUNT / COLUMNS).to_f32()
+            ((i % COLUMNS).to_f32() * 46.0 - (COLUMNS - 1).to_f32() * 23.0, (i / COLUMNS).to_f32() * 46.0 - (rows - 1.0) * 23.0, 0.0)
+        }
+        1 => {
+            // Three rings, one inside another.
+            let radius = 90.0 + (i % 3).to_f32() * 50.0
+            (radius * std.f32.cos(turn), radius * std.f32.sin(turn), turn)
+        }
+        _ => (share * 620.0 - 310.0, std.f32.sin(turn * 2.0) * 120.0, std.f32.cos(turn * 2.0) * 0.6)
+    }
+}
+
+priv fn run(max_frames: u64) needs { sdl3.Sdl } fails { sdl3.Error } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let window = vein2d.sdl.Window.open("vein2d: shuffle", 760, 480, .Linear)?
+    defer vein2d.sdl.Window.close(move window)
+
+    let scene = vein2d.Scene.new()
+    let table = scene.add(scene.root(), vein2d.Node {})
+    let tiles: Vec<vein2d.NodeId> = []
+    for i in 0..COUNT {
+        let (x, y, _) = spot(0, i)
+        let share = i.to_f32() / COUNT.to_f32()
+        let fill = vein2d.Color { r: 0.95 - share * 0.6, g: 0.35 + share * 0.3, b: 0.45 + share * 0.5 }
+        tiles.push(scene.add(table, vein2d.Node { x, y, shape: .Some(vein2d.Shape { width: SIZE, height: SIZE, radius: 9.0, fill }) }))
+    }
+
+    let motions = vein2d.Motions.new()
+    let list = vein2d.DrawList.new()
+    let arrangement: u64 = 0
+    let waited: f32 = 0.0
+    let pointed: Option<vein2d.NodeId> = .None
+    let mouse: (f32, f32) = (-1.0, -1.0)
+    let previous = sdl3.ticks_ns()
+    let frames: u64 = 0
+    while frames < max_frames {
+        let now = sdl3.ticks_ns()
+        let seconds = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
+        previous = now
+        waited += seconds
+        while sdl3.poll_event() is .Some(event) {
+            match event {
+                .Quit => return
+                .KeyDown { key } if key == sdl3.KEY_ESCAPE => return
+                .MouseDown { button, .. } if button == sdl3.BUTTON_LEFT => waited = PAUSE
+                .MouseMove { x, y } => mouse = (x, y)
+                _ => {}
+            }
+        }
+        if waited >= PAUSE {
+            waited = 0.0
+            arrangement += 1
+            for i in 0..tiles.len() {
+                if !scene.contains(tiles[i]) { continue }
+                let (x, y, rotation) = spot(arrangement, i)
+                // A tile that is still moving keeps its speed, but only if it needn't wait.
+                let delay = if motions.is_moving(tiles[i]) { 0.0 } else { i.to_f32() * 0.004 }
+                let timing = vein2d.Timing { seconds: 0.8, ease: .InOut, delay }
+                motions.move_to(scene, tiles[i], x, y, timing)
+                motions.animate(scene, tiles[i], .Rotation, rotation, timing)
+            }
+        }
+        let under = scene.hit(mouse.0, mouse.1)
+        if under != pointed {
+            if pointed is .Some(id) && scene.contains(id) { motions.scale_to(scene, id, 1.0, .{ seconds: 0.4 }) }
+            if under is .Some(id) && scene.contains(id) { motions.scale_to(scene, id, 1.4, .{ seconds: 0.15 }) }
+            pointed = under
+        }
+        motions.step(mut scene, seconds)
+
+        let (width, height) = window.size()?
+        if scene.contains(table) {
+            scene.update(table) { mut n =>
+                n.x = width / 2.0
+                n.y = height / 2.0
+            }
+        }
+        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: width, h: height }))
+        list.clear()
+        scene.draw(mut list)
+        let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.12 }, list)?
+        frames += 1
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sdl3.Sdl } {
+        let args = std.os.args()
+        let max_frames = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { std.u64.MAX }
+        if max_frames == 0 {
+            std.sys.Stdio.eprintln("usage: shuffle [FRAMES]")
+            return 2
+        }
+        try {
+            run(max_frames)?
+            0
+        } catch {
+            sdl3.Error { message } => {
+                std.sys.Stdio.eprintln("SDL: $message")
+                1
+            }
+        }
+    }
+}
