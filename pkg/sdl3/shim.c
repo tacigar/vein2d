@@ -174,9 +174,7 @@ bool bsdl_upload_floats(SDL_GPUDevice *device, SDL_GPUBuffer *buffer, const floa
     return ok;
 }
 
-/* Creates a texture holding `size` bytes of RGBA pixels. The caller checks `size`. */
-SDL_GPUTexture *bsdl_create_texture(SDL_GPUDevice *device, uint32_t width, uint32_t height,
-                                    const uint8_t *pixels, size_t size) {
+SDL_GPUTexture *bsdl_create_texture(SDL_GPUDevice *device, uint32_t width, uint32_t height) {
     SDL_GPUTextureCreateInfo info = {
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
@@ -186,8 +184,12 @@ SDL_GPUTexture *bsdl_create_texture(SDL_GPUDevice *device, uint32_t width, uint3
         .layer_count_or_depth = 1,
         .num_levels = 1,
     };
-    SDL_GPUTexture *texture = SDL_CreateGPUTexture(device, &info);
-    if (!texture) return NULL;
+    return SDL_CreateGPUTexture(device, &info);
+}
+
+/* Replaces a rectangle of RGBA pixels. The caller checks that it fits and that `size` matches. */
+bool bsdl_update_texture(SDL_GPUDevice *device, SDL_GPUTexture *texture, uint32_t x, uint32_t y,
+                         uint32_t width, uint32_t height, const uint8_t *pixels, size_t size) {
     SDL_GPUTransferBufferCreateInfo transfer_info = {
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
         .size = (uint32_t)size,
@@ -202,18 +204,15 @@ SDL_GPUTexture *bsdl_create_texture(SDL_GPUDevice *device, uint32_t width, uint3
         if (cmd) {
             SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
             SDL_GPUTextureTransferInfo src = {.transfer_buffer = transfer};
-            SDL_GPUTextureRegion dst = {.texture = texture, .w = width, .h = height, .d = 1};
+            SDL_GPUTextureRegion dst = {
+                .texture = texture, .x = x, .y = y, .w = width, .h = height, .d = 1};
             SDL_UploadToGPUTexture(pass, &src, &dst, false);
             SDL_EndGPUCopyPass(pass);
             ok = SDL_SubmitGPUCommandBuffer(cmd);
         }
     }
     if (transfer) SDL_ReleaseGPUTransferBuffer(device, transfer);
-    if (!ok) {
-        SDL_ReleaseGPUTexture(device, texture);
-        return NULL;
-    }
-    return texture;
+    return ok;
 }
 
 SDL_GPUSampler *bsdl_create_sampler(SDL_GPUDevice *device, bool linear) {

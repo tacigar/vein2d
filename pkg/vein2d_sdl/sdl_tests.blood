@@ -4,13 +4,7 @@ priv const SIZE: u32 = 32
 
 /// Draws `list` on opaque black and returns the pixels.
 priv fn render(mut r: Renderer, list: vein2d.DrawList) -> Vec<u8> needs { sdl3.Sdl } fails { sdl3.Error } {
-    let target = r.device.create_target_texture(SIZE, SIZE)?
-    defer r.device.release_texture(move target)
-    let commands = r.device.commands()?
-    let drawn = try r.draw(commands, target.target(), 32.0, 32.0, vein2d.Color { r: 0.0, g: 0.0, b: 0.0 }, list)
-    sdl3.Commands.submit(move commands)?
-    drawn?
-    r.device.read_pixels(target, SIZE, SIZE)?
+    r.draw_offscreen(SIZE, SIZE, vein2d.Color { r: 0.0, g: 0.0, b: 0.0 }, list)?
 }
 
 priv fn pixel(pixels: [u8], x: u64, y: u64) -> (u8, u8, u8) {

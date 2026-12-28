@@ -53,7 +53,7 @@ test "a triangle covers its own pixels and leaves the rest cleared" {
         RenderPass.end(move pass)
         Commands.submit(move commands)?
 
-        let pixels = device.read_pixels(texture, 64, 64)?
+        let pixels = device.read_pixels(texture)?
         assert pixel(pixels, 64, 8, 56) == (255, 0, 0, 255)
         assert pixel(pixels, 64, 56, 8) == (0, 0, 255, 255)
     }
@@ -98,6 +98,11 @@ test "sizes that would overrun a buffer are refused" {
             }
             .Err(_) => {}
         }
+        let small = device.create_texture(2, 2, Vec.filled<u8>(16, 0))?
+        defer device.release_texture(move small)
+        device.update_texture(small, 1, 1, 1, 1, [1, 2, 3, 4])?
+        assert (try device.update_texture(small, 1, 1, 2, 1, Vec.filled<u8>(8, 0))) is .Err(_)
+        assert (try device.update_texture(small, 3, 0, 1, 1, [1, 2, 3, 4])) is .Err(_)
         let stream = device.create_stream_buffer(2)?
         defer device.release_stream_buffer(move stream)
         let commands = device.commands()?

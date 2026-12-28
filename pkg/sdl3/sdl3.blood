@@ -14,10 +14,12 @@ pub struct Error { message: str }
 @repr(transparent) pub linear struct Shader { priv raw: u64 }
 @repr(transparent) pub linear struct Pipeline { priv raw: u64 }
 @repr(transparent) pub linear struct Buffer { priv raw: u64 }
-@repr(transparent) pub linear struct Texture { priv raw: u64 }
 @repr(transparent) pub linear struct Sampler { priv raw: u64 }
 @repr(transparent) pub linear struct Commands { priv raw: u64 }
 @repr(transparent) pub linear struct RenderPass { priv raw: u64 }
+
+/// A texture, with its size in pixels.
+pub linear struct Texture { priv raw: u64, priv width: u32, priv height: u32 }
 
 /// A vertex buffer whose contents change every frame.
 pub linear struct StreamBuffer { priv staging: u64, priv buffer: u64, priv capacity: u64 }
@@ -117,6 +119,7 @@ pub extern service Sdl {
     priv fn raw_destroy_window(w: u64) = "SDL_DestroyWindow"
 
     priv fn raw_refresh_rate(w: Window) -> f32 = "bsdl_refresh_rate"
+    priv fn raw_pixel_density(w: Window) -> f32 = "SDL_GetWindowPixelDensity"
     priv fn raw_window_size(w: Window, mut width: i32, mut height: i32) -> bool = "SDL_GetWindowSize"
 
     priv fn raw_create_device(formats: u32, debug: bool, driver: Option<std.ffi.CStr>) -> Option<Device> = "SDL_CreateGPUDevice"
@@ -134,13 +137,14 @@ pub extern service Sdl {
     priv fn raw_create_buffer(d: Device, usage: u32, size: u32) -> Option<Buffer> = "bsdl_create_buffer"
     priv fn raw_upload_floats(d: Device, b: Buffer, data: [f32]) -> bool = "bsdl_upload_floats"
     priv fn raw_release_buffer(d: Device, b: u64) = "SDL_ReleaseGPUBuffer"
-    priv fn raw_create_target_texture(d: Device, format: u32, w: u32, h: u32) -> Option<Texture> = "bsdl_create_target_texture"
-    priv fn raw_create_texture(d: Device, w: u32, h: u32, pixels: [u8]) -> Option<Texture> = "bsdl_create_texture"
+    priv fn raw_create_target_texture(d: Device, format: u32, w: u32, h: u32) -> u64 = "bsdl_create_target_texture"
+    priv fn raw_create_texture(d: Device, w: u32, h: u32) -> u64 = "bsdl_create_texture"
+    priv fn raw_update_texture(d: Device, t: u64, x: u32, y: u32, w: u32, h: u32, pixels: [u8]) -> bool = "bsdl_update_texture"
     priv fn raw_create_sampler(d: Device, linear_filter: bool) -> Option<Sampler> = "bsdl_create_sampler"
     priv fn raw_release_sampler(d: Device, s: u64) = "SDL_ReleaseGPUSampler"
     priv fn raw_create_upload_buffer(d: Device, size: u32) -> u64 = "bsdl_create_upload_buffer"
     priv fn raw_release_upload_buffer(d: Device, b: u64) = "SDL_ReleaseGPUTransferBuffer"
-    priv fn raw_read_pixels(d: Device, t: Texture, w: u32, h: u32, mut out: [u8]) -> bool = "bsdl_read_pixels"
+    priv fn raw_read_pixels(d: Device, t: u64, w: u32, h: u32, mut out: [u8]) -> bool = "bsdl_read_pixels"
     priv fn raw_release_texture(d: Device, t: u64) = "SDL_ReleaseGPUTexture"
 
     priv fn raw_acquire_commands(d: Device) -> Option<Commands> = "SDL_AcquireGPUCommandBuffer"
@@ -152,7 +156,7 @@ pub extern service Sdl {
     priv fn raw_end_render_pass(p: u64) = "SDL_EndGPURenderPass"
     priv fn raw_bind_pipeline(p: RenderPass, pipeline: Pipeline) = "SDL_BindGPUGraphicsPipeline"
     priv fn raw_bind_vertex_buffer(p: RenderPass, b: u64) = "bsdl_bind_vertex_buffer"
-    priv fn raw_bind_texture(p: RenderPass, t: Texture, s: Sampler) = "bsdl_bind_texture"
+    priv fn raw_bind_texture(p: RenderPass, t: u64, s: Sampler) = "bsdl_bind_texture"
     priv fn raw_draw(p: RenderPass, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32) = "SDL_DrawGPUPrimitives"
 }
 
@@ -219,6 +223,13 @@ pub fn Window.size(w: Window) -> (i32, i32) needs { Sdl } fails { Error } {
     let height: i32 = 0
     check(Sdl.raw_window_size(w, mut width, mut height))?
     (width, height)
+}
+
+/// Pixels per point: 2 on most Retina displays. It can change when the window moves to another
+/// display.
+pub fn Window.pixel_density(w: Window) -> f32 needs { Sdl } {
+    let density = Sdl.raw_pixel_density(w)
+    if density > 0.0 { density } else { 1.0 }
 }
 
 /// Frames per second of the display that shows the window, if SDL knows it.
@@ -324,14 +335,32 @@ pub const MAX_TEXTURE_SIZE: u32 = 16384
 
 /// A texture to sample from, holding RGBA bytes with the top row first.
 pub fn Device.create_texture(d: Device, width: u32, height: u32, rgba: [u8]) -> Texture needs { Sdl } fails { Error } {
+    check_texture_size(width, height)?
+    let raw = Sdl.raw_create_texture(d, width, height)
+    if raw == 0 { fail last_error() }
+    let t = Texture { raw, width, height }
+    errdefer d.release_texture(move t)
+    d.update_texture(t, 0, 0, width, height, rgba)?
+    t
+}
+
+/// Replaces the `width` by `height` pixels whose top left is at `(x, y)`. Commands submitted before
+/// this still draw the old pixels.
+pub fn Device.update_texture(d: Device, t: Texture, x: u32, y: u32, width: u32, height: u32, rgba: [u8]) needs { Sdl } fails { Error } {
+    let fits = x <= t.width && width <= t.width - x && y <= t.height && height <= t.height - y
+    if !fits { fail Error { message: "the pixels don't fit in the texture" } }
+    let count = width.to_u64() * height.to_u64()
+    if count == 0 || rgba.len() != count * 4 {
+        fail Error { message: "texture needs 4 bytes for each of its pixels" }
+    }
+    check(Sdl.raw_update_texture(d, t.raw, x, y, width, height, rgba))?
+}
+
+priv fn check_texture_size(width: u32, height: u32) fails { Error } {
+    if width == 0 || height == 0 { fail Error { message: "texture has no pixels" } }
     if width > MAX_TEXTURE_SIZE || height > MAX_TEXTURE_SIZE {
         fail Error { message: "texture is larger than ${MAX_TEXTURE_SIZE} pixels on a side" }
     }
-    let bytes = width.to_u64() * height.to_u64()
-    if bytes == 0 || rgba.len() != bytes * 4 {
-        fail Error { message: "texture needs 4 bytes for each of its pixels" }
-    }
-    created(Sdl.raw_create_texture(d, width, height, rgba))?
 }
 
 /// How a shader reads between pixels. Coordinates outside the texture use its edge.
@@ -346,19 +375,21 @@ pub fn Device.release_sampler(d: Device, move s: Sampler) needs { Sdl } {
 
 /// An `RGBA8` texture to render into, for drawing without a window.
 pub fn Device.create_target_texture(d: Device, width: u32, height: u32) -> Texture needs { Sdl } fails { Error } {
-    created(Sdl.raw_create_target_texture(d, RGBA8, width, height))?
+    check_texture_size(width, height)?
+    let raw = Sdl.raw_create_target_texture(d, RGBA8, width, height)
+    if raw == 0 { fail last_error() }
+    Texture { raw, width, height }
 }
 
 pub fn Device.release_texture(d: Device, move t: Texture) needs { Sdl } {
-    let Texture { raw } = move t
+    let Texture { raw, .. } = move t
     Sdl.raw_release_texture(d, raw)
 }
 
-/// Waits for the GPU and returns the texture's RGBA bytes, top row first. `width` and `height`
-/// must be the texture's own size.
-pub fn Device.read_pixels(d: Device, t: Texture, width: u32, height: u32) -> Vec<u8> needs { Sdl } fails { Error } {
-    let out: Vec<u8> = Vec.filled(width.to_u64() * height.to_u64() * 4, 0)
-    check(Sdl.raw_read_pixels(d, t, width, height, mut out))?
+/// Waits for the GPU and returns the texture's RGBA bytes, top row first.
+pub fn Device.read_pixels(d: Device, t: Texture) -> Vec<u8> needs { Sdl } fails { Error } {
+    let out: Vec<u8> = Vec.filled(t.width.to_u64() * t.height.to_u64() * 4, 0)
+    check(Sdl.raw_read_pixels(d, t.raw, t.width, t.height, mut out))?
     out
 }
 
@@ -404,7 +435,7 @@ pub fn RenderPass.bind_vertex_buffer(p: RenderPass, b: Buffer) needs { Sdl } { S
 pub fn RenderPass.bind_stream_buffer(p: RenderPass, b: StreamBuffer) needs { Sdl } { Sdl.raw_bind_vertex_buffer(p, b.buffer) }
 
 /// Binds slot 0 of the fragment shader.
-pub fn RenderPass.bind_texture(p: RenderPass, t: Texture, s: Sampler) needs { Sdl } { Sdl.raw_bind_texture(p, t, s) }
+pub fn RenderPass.bind_texture(p: RenderPass, t: Texture, s: Sampler) needs { Sdl } { Sdl.raw_bind_texture(p, t.raw, s) }
 
 pub fn RenderPass.draw(p: RenderPass, vertices: u32) needs { Sdl } { Sdl.raw_draw(p, vertices, 1, 0, 0) }
 

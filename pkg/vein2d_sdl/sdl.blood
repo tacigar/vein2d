@@ -85,9 +85,21 @@ pub fn Renderer.device(r: Renderer) -> view sdl3.Device { r.device }
 /// Adds a texture of straight-alpha RGBA bytes, top row first. It lives until `release_texture` or
 /// the renderer closes.
 pub fn Renderer.add_texture(mut r: Renderer, width: u32, height: u32, rgba: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
-    let texture = r.device.create_texture(width, height, premultiply(rgba))?
+    r.add_premultiplied(width, height, premultiply(rgba))?
+}
+
+/// `add_texture` for colors that are already multiplied by their alpha.
+pub fn Renderer.add_premultiplied(mut r: Renderer, width: u32, height: u32, rgba: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
+    let texture = r.device.create_texture(width, height, rgba)?
     let raw = r.textures.insert(move texture).raw()
     vein2d.Texture { id: vein2d.TextureId { raw }, width: width.to_f32(), height: height.to_f32() }
+}
+
+/// Replaces the `width` by `height` pixels at `(x, y)` with premultiplied colors. Frames drawn
+/// before this keep the old ones.
+pub fn Renderer.update_premultiplied(r: Renderer, id: vein2d.TextureId, x: u32, y: u32, width: u32, height: u32, rgba: [u8]) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let .Some(at) = r.texture_index(id) else { fail sdl3.Error { message: "the texture was released" } }
+    r.device.update_texture(r.textures.values_view()[at], x, y, width, height, rgba)?
 }
 
 /// Adds a texture from the bytes of an image file: PNG, JPEG, WebP, GIF (its first frame), BMP, QOI
@@ -155,10 +167,23 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
     sdl3.RenderPass.end(move pass)
 }
 
+/// Draws `list` without a window and returns the RGBA bytes, top row first. The renderer must have
+/// been made for `sdl3.RGBA8`. For tests and saving pictures: it waits for the GPU.
+pub fn Renderer.draw_offscreen(mut r: Renderer, width: u32, height: u32, clear: vein2d.Color, list: vein2d.DrawList) -> Vec<u8> needs { sdl3.Sdl } fails { sdl3.Error } {
+    let target = r.device.create_target_texture(width, height)?
+    defer r.device.release_texture(move target)
+    let commands = r.device.commands()?
+    let drawn = try r.draw(commands, target.target(), width.to_f32(), height.to_f32(), clear, list)
+    sdl3.Commands.submit(move commands)?
+    drawn?
+    r.device.read_pixels(target)?
+}
+
 /// A window with its own renderer.
 pub linear struct Window {
     priv window: sdl3.Window
-    priv renderer: Renderer
+    /// For packages that add textures of their own, such as `vein2d.text`.
+    pub renderer: Renderer
     priv vsync: bool
     /// When the last frame started, in `sdl3.ticks_ns` time.
     priv last_frame_ns: u64
@@ -201,6 +226,9 @@ pub fn Window.size(w: Window) -> (f32, f32) needs { sdl3.Sdl } fails { sdl3.Erro
     let (width, height) = w.window.size()?
     (width.to_f32(), height.to_f32())
 }
+
+/// Pixels per point: 2 on most Retina displays. Changes when the window moves to another display.
+pub fn Window.pixel_density(w: Window) -> f32 needs { sdl3.Sdl } { w.window.pixel_density() }
 
 /// Whether `draw` waits for the display, as it does by default.
 pub fn Window.set_vsync(mut w: Window, on: bool) needs { sdl3.Sdl } fails { sdl3.Error } {
