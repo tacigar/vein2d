@@ -1,12 +1,12 @@
 /// Walk with the arrow keys or W, A, S and D, and gather all dewdrops as fast as you can. Return
-/// starts again. Run it from the repository's root. An argument stops after that many frames.
+/// starts again, and M turns the sound off and on. Run it from the repository's root. An argument stops after that many frames.
 namespace meadow
 
 priv const SHEET: str = "examples/slime/slime.png"
 
 /// What happened since the last frame.
 @derive(Copy)
-priv struct Input { quit: bool = false, again: bool = false }
+priv struct Input { quit: bool = false, again: bool = false, mute: bool = false }
 
 priv fn read_input(mut keys: Keys) -> Input needs { sdl3.Sdl } {
     let input = Input {}
@@ -15,6 +15,7 @@ priv fn read_input(mut keys: Keys) -> Input needs { sdl3.Sdl } {
             .Quit => input.quit = true
             .KeyDown { key } if key == sdl3.KEY_ESCAPE => input.quit = true
             .KeyDown { key } if key == sdl3.KEY_RETURN => input.again = true
+            .KeyDown { key } if key == 'm' => input.mute = true
             .KeyDown { key } => keys.set(key, true)
             .KeyUp { key } => keys.set(key, false)
             _ => {}
@@ -63,6 +64,12 @@ priv fn play(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } 
     let font = vein2d.text.Font.system(20.0, window.pixel_density())?
     defer vein2d.text.Font.close(move font, mut window.renderer)
 
+    // Without anything to play sound on, the game goes on in silence.
+    let speaker = sdl3.Speaker.open() catch { sdl3.Error { .. } => sdl3.Speaker.silent() }
+    defer sdl3.Speaker.close(move speaker)
+    let sounds = Sounds.new()
+    let loudness: f32 = 1.0
+
     let world = World.new()
     let scene = vein2d.Scene.new()
     let view = View.new(mut scene, world, sheet)
@@ -88,6 +95,7 @@ priv fn play(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } 
         let seconds = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
         previous = now
 
+        if input.mute { loudness = 1.0 - loudness }
         if input.again {
             world.restart()
             view.restart(scene, mut motions)
@@ -96,10 +104,14 @@ priv fn play(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } 
         let (dx, dy) = keys.direction()
         if world.walk(dx, dy, seconds) is .Some(drop) {
             view.gather(scene, mut motions, drop)
+            speaker.play(sounds.drop, volume: loudness, pitch: drop_pitch(world.drops.len() - world.left() - 1))?
             // Steps back to show the whole meadow.
-            if world.left() == 0 { camera.go_to_fit(world.area(), 0.0, .{ seconds: 1.4, ease: .InOut }) }
+            if world.left() == 0 {
+                camera.go_to_fit(world.area(), 0.0, .{ seconds: 1.4, ease: .InOut })
+                speaker.play(sounds.done, volume: loudness)?
+            }
         }
-        view.show_slime(mut scene, world, dx != 0.0 || dy != 0.0, seconds)
+        if view.show_slime(mut scene, world, dx != 0.0 || dy != 0.0, seconds) { speaker.play(sounds.hop, volume: loudness)? }
         motions.step(mut scene, seconds)
 
         let (width, height) = window.size()?
@@ -119,7 +131,7 @@ priv fn play(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } 
         if finished {
             message.show(mut scene, mut font, mut window, "${clock(world.seconds)}秒で全部集めました！\nReturnでもう一度")?
         } else if !started {
-            message.show(mut scene, mut font, mut window, "しずくを全部集めよう\n矢印キーかWASDで歩く")?
+            message.show(mut scene, mut font, mut window, "しずくを全部集めよう\n矢印キーかWASDで歩く・Mで消音")?
         }
         scene.update(message.panel) { mut n =>
             n.visible = finished || !started

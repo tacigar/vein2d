@@ -1,0 +1,72 @@
+/// The game's sounds, computed instead of loaded from files.
+namespace meadow
+
+/// Samples for `sdl3.Speaker.play`.
+pub struct Sounds {
+    hop: Vec<f32>
+    drop: Vec<f32>
+    done: Vec<f32>
+}
+
+priv const TURN: f32 = 6.2831855
+
+/// Adds a tone to `out`, from `start` seconds on. It glides from one frequency to the other and dies
+/// away, `fade` times per second by a factor of e. `sparkle` mixes in the octave above.
+priv fn add_tone(mut out: Vec<f32>, start: f32, seconds: f32, from: f32, to: f32, fade: f32, volume: f32, sparkle: f32) {
+    let rate = sdl3.SAMPLE_RATE.to_f32()
+    let first = (start * rate).to_u64()
+    let count = (seconds * rate).to_u64()
+    let need = first + count
+    if out.len() < need {
+        out.reserve(need - out.len())
+        while out.len() < need { out.push(0.0) }
+    }
+    let phase: f32 = 0.0
+    for i in 0..count {
+        let t = i.to_f32() / rate
+        let done = t / seconds
+        // Starting and ending at zero avoids clicks.
+        let edge = std.num.min(std.num.min(t / 0.004, (seconds - t) / 0.02), 1.0)
+        let tone = std.f32.sin(phase) + sparkle * std.f32.sin(phase * 2.0)
+        out[first + i] += tone * volume * edge * std.f32.exp(-fade * t)
+        phase += TURN * (from + (to - from) * done) / rate
+        if phase > TURN { phase -= TURN }
+    }
+}
+
+pub fn Sounds.new() -> Sounds {
+    let hop: Vec<f32> = []
+    add_tone(mut hop, 0.0, 0.09, 170.0, 290.0, 22.0, 0.16, 0.0)
+    let drop: Vec<f32> = []
+    add_tone(mut drop, 0.0, 0.12, 784.0, 784.0, 14.0, 0.2, 0.3)
+    add_tone(mut drop, 0.07, 0.4, 1174.7, 1174.7, 9.0, 0.22, 0.3)
+    let done: Vec<f32> = []
+    for (i, tone) in [(0.0f32, 523.3f32), (1.0, 659.3), (2.0, 784.0), (3.0, 1046.5)] {
+        add_tone(mut done, 0.25 + i * 0.13, 0.9, tone, tone, 4.0, 0.16, 0.25)
+    }
+    Sounds { hop, drop, done }
+}
+
+/// The scale that the drops climb, as steps of a twelfth of an octave.
+priv const STEPS: [f32; 5] = [0.0, 2.0, 4.0, 7.0, 9.0]
+
+/// The pitch for the drop after `gathered` others: a little higher each time.
+pub fn drop_pitch(gathered: u64) -> f32 {
+    let step = STEPS[gathered % 5] + 12.0 * (gathered / 5).to_f32()
+    std.f32.pow(2.0, (step - 9.0) / 12.0)
+}
+
+test "sounds start and end quietly, and leave room for one another" {
+    let s = Sounds.new()
+    for sound in [s.hop, s.drop, s.done] {
+        let peak: f32 = 0.0
+        for x in sound { peak = std.num.max(peak, std.f32.abs(x)) }
+        assert peak > 0.03 && peak < 0.5
+        assert std.f32.abs(sound[0]) < 0.001 && std.f32.abs(sound[sound.len() - 1]) < 0.001
+    }
+}
+
+test "each drop sounds higher than the one before" {
+    for i in 1..12u64 { assert drop_pitch(i) > drop_pitch(i - 1) }
+    assert drop_pitch(0) > 0.5 && drop_pitch(11) < 3.0
+}

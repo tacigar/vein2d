@@ -107,7 +107,7 @@ pub fn View.new(mut scene: vein2d.Scene, w: World, sheet: vein2d.Texture) -> Vie
     let _ = scene.add(slime, shadow(40.0))
     let body = scene.add(slime, vein2d.Node { scale_x: PIXEL, scale_y: PIXEL })
     let v = View { world, rows, row, slime, body, drops, sheet, hop: 0.0 }
-    v.show_slime(mut scene, w, false, 0.0)
+    let _ = v.show_slime(mut scene, w, false, 0.0)
     v
 }
 
@@ -119,8 +119,10 @@ priv fn pose(t: f32) -> (f32, u64) {
     (height, if height > 0.7 { 3 } else { 2 })
 }
 
-/// Puts the slime where it is in `w`. A hop that has begun goes on to its end.
-pub fn View.show_slime(mut v: View, mut scene: vein2d.Scene, w: World, walks: bool, seconds: f32) {
+/// Puts the slime where it is in `w`. A hop that has begun goes on to its end. Returns whether a new
+/// one began.
+pub fn View.show_slime(mut v: View, mut scene: vein2d.Scene, w: World, walks: bool, seconds: f32) -> bool {
+    let before = v.hop
     if walks || v.hop > 0.0 {
         v.hop += seconds / HOP
         if v.hop >= 1.0 { v.hop = if walks { v.hop - std.f32.floor(v.hop) } else { 0.0 } }
@@ -129,7 +131,7 @@ pub fn View.show_slime(mut v: View, mut scene: vein2d.Scene, w: World, walks: bo
     let row = (w.slime.y / TILE).to_u64()
     if row != v.row {
         // A row is never inside the slime, so this can't fail.
-        scene.move_to(v.slime, v.rows[row]) catch { vein2d.Cycle {} => return }
+        scene.move_to(v.slime, v.rows[row]) catch { vein2d.Cycle {} => return false }
         v.row = row
     }
     scene.update(v.slime) { mut n =>
@@ -142,6 +144,7 @@ pub fn View.show_slime(mut v: View, mut scene: vein2d.Scene, w: World, walks: bo
         n.y = 4.0 - height * HOP_HEIGHT
         n.sprite = .Some(vein2d.Sprite { anchor_y: 1.0, ..v.sheet.part(cut) })
     }
+    v.hop > 0.0 && (before == 0.0 || v.hop < before)
 }
 
 /// Lets a gathered drop swell and fade.
