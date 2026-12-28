@@ -10,10 +10,18 @@ pub struct Style {
     color: vein2d.Color = vein2d.Color {}
     /// How lines of different length line up.
     align: Align = .Left
+    /// How far a second color reaches around the letters, in points. 0 for none. It doesn't change
+    /// the label's size, and emoji don't get it.
+    outline: f32 = 0.0
+    outline_color: vein2d.Color = vein2d.Color { r: 0.0, g: 0.0, b: 0.0 }
 }
 
 /// Smallest page. Larger glyphs get a page of their own size.
 priv const PAGE_SIZE: u32 = 1024
+
+/// Pages stay smooth down to a quarter of their size, which takes `GAP` pixels between glyphs.
+priv const PAGE_LEVELS: u32 = 3
+priv const GAP: u32 = 4
 
 @derive(Copy)
 priv struct Page { texture: vein2d.Texture, free: Shelves }
@@ -70,46 +78,68 @@ pub fn Font.label(mut f: Font, mut r: vein2d.sdl.Renderer, text: str, style: Sty
     }
 
     let parts: Vec<vein2d.Placed> = []
-    for i in 0..lines.len() {
-        let slack = width - lines[i].width
-        let start = match style.align { .Left => 0.0, .Center => slack / 2.0, .Right => slack }
-        let baseline = i.to_f32() * line_height + ascent
-        for glyph in lines[i].glyphs {
-            let .Some(cut) = f.cut(mut r, glyph)? else { continue }
-            let sprite = f.pages[cut.page].texture.part(vein2d.Rect {
-                x: cut.x.to_f32()
-                y: cut.y.to_f32()
-                w: cut.area.width.to_f32()
-                h: cut.area.height.to_f32()
-            })
-            // Whole pixels, so that glyphs aren't blurred by falling between them.
-            let x = std.f32.round(start + glyph.x) + cut.area.left.to_f32()
-            let y = std.f32.round(baseline - glyph.y) - cut.area.top.to_f32()
-            parts.push(vein2d.Placed {
-                sprite: vein2d.Sprite {
-                    width: sprite.width / f.density
-                    height: sprite.height / f.density
-                    anchor_x: 0.0
-                    anchor_y: 0.0
-                    tint: style.color
-                    ..sprite
-                }
-                x: x / f.density
-                y: y / f.density
-            })
+    // Every outline goes behind every letter, so that none covers its neighbour.
+    let outline = std.num.max(style.outline, 0.0) * f.density
+    for pass in 0..2 {
+        if pass == 0 && outline == 0.0 { continue }
+        let reach: f32 = if pass == 0 { outline } else { 0.0 }
+        let tint = if pass == 0 { style.outline_color } else { style.color }
+        for i in 0..lines.len() {
+            let slack = width - lines[i].width
+            let start = match style.align { .Left => 0.0, .Center => slack / 2.0, .Right => slack }
+            let baseline = i.to_f32() * line_height + ascent
+            for glyph in lines[i].glyphs {
+                let .Some(cut) = f.cut(mut r, glyph, reach)? else { continue }
+                let sprite = f.pages[cut.page].texture.part(vein2d.Rect {
+                    x: cut.x.to_f32()
+                    y: cut.y.to_f32()
+                    w: cut.area.width.to_f32()
+                    h: cut.area.height.to_f32()
+                })
+                // Whole pixels, so that glyphs aren't blurred by falling between them.
+                let x = std.f32.round(start + glyph.x) + cut.area.left.to_f32()
+                let y = std.f32.round(baseline - glyph.y) - cut.area.top.to_f32()
+                parts.push(vein2d.Placed {
+                    sprite: vein2d.Sprite {
+                        width: sprite.width / f.density
+                        height: sprite.height / f.density
+                        anchor_x: 0.0
+                        anchor_y: 0.0
+                        tint
+                        ..sprite
+                    }
+                    x: x / f.density
+                    y: y / f.density
+                })
+            }
         }
     }
-    vein2d.Label { parts, width: width / f.density, height: lines.len().to_f32() * line_height / f.density }
+    let label = vein2d.Label { parts, width: width / f.density, height: lines.len().to_f32() * line_height / f.density }
+    label.margin = overhang(label)
+    label
 }
 
-/// Finds the glyph in the pages, drawing it first if it is new. `.None` for glyphs that show
+/// How far the parts reach outside the label's box: outlines do, and some letters.
+priv fn overhang(label: vein2d.Label) -> f32 {
+    let most: f32 = 0.0
+    for p in label.parts {
+        let across = std.num.max(-p.x, p.x + p.sprite.width - label.width)
+        let down = std.num.max(-p.y, p.y + p.sprite.height - label.height)
+        most = std.num.max(most, std.num.max(across, down))
+    }
+    most
+}
+
+/// Finds the glyph, grown by `outline` pixels, in the pages, drawing it first if it is new. `.None` for glyphs that show
 /// nothing.
-priv fn Font.cut(mut f: Font, mut r: vein2d.sdl.Renderer, glyph: coretext.Glyph) -> Option<Cut> needs { coretext.CoreText, sdl3.Sdl } fails { sdl3.Error, coretext.Error } {
-    let key = (glyph.font.to_u64() << 32) | glyph.id.to_u64()
+priv fn Font.cut(mut f: Font, mut r: vein2d.sdl.Renderer, glyph: coretext.Glyph, outline: f32) -> Option<Cut> needs { coretext.CoreText, sdl3.Sdl } fails { sdl3.Error, coretext.Error } {
+    // CoreText numbers glyphs with 16 bits. Outlines are told apart to an eighth of a pixel.
+    let step = std.num.min((outline * 8.0 + 0.5).to_u64(), 65535)
+    let key = (step << 48) | (glyph.font.to_u64() << 16) | glyph.id.to_u64()
     if f.cuts.lookup(key) is .Some(known) { return .Some(known) }
-    let area = f.glyphs.box_of(glyph)
+    let area = f.glyphs.outline_box(glyph, outline)
     if area.width == 0 || area.height == 0 { return .None }
-    let pixels = f.glyphs.draw(glyph, area)?
+    let pixels = f.glyphs.draw_outline(glyph, area, outline)?
     let (page, x, y) = f.reserve(mut r, area.width, area.height)?
     r.update_premultiplied(f.pages[page].texture.id, x, y, area.width, area.height, pixels)?
     let cut = Cut { page, x, y, area }
@@ -119,13 +149,14 @@ priv fn Font.cut(mut f: Font, mut r: vein2d.sdl.Renderer, glyph: coretext.Glyph)
 
 /// Room for a glyph on the last page, or on a new one.
 priv fn Font.reserve(mut f: Font, mut r: vein2d.sdl.Renderer, width: u32, height: u32) -> (u64, u32, u32) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let (box_width, box_height) = (width + GAP, height + GAP)
     let last = f.pages.len()
-    if last > 0 && place(mut f.pages[last - 1].free, width, height) is .Some((x, y)) { return (last - 1, x, y) }
-    let size = std.num.max(PAGE_SIZE, std.num.max(width, height))
+    if last > 0 && place(mut f.pages[last - 1].free, box_width, box_height) is .Some((x, y)) { return (last - 1, x, y) }
+    let size = std.num.max(PAGE_SIZE, std.num.max(box_width, box_height))
     let blank: Vec<u8> = Vec.filled(size.to_u64() * size.to_u64() * 4, 0)
-    let texture = r.add_premultiplied(size, size, blank)?
+    let texture = r.add_premultiplied(size, size, blank, levels: PAGE_LEVELS)?
     let free = empty_shelves(size)
-    let _ = place(mut free, width, height)
+    let _ = place(mut free, box_width, box_height)
     f.pages.push(Page { texture, free })
     (last, 0, 0)
 }

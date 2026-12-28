@@ -83,6 +83,17 @@ pub linear struct Renderer {
     priv blank: sdl3.Texture
     priv stream: sdl3.StreamBuffer
     priv textures: std.SlotMap<sdl3.Texture>
+    /// Whether textures get mipmaps, which `Nearest` never looks at.
+    priv mipmaps: bool
+    /// Textures whose mipmaps don't match their pixels yet, as `TextureId.raw`.
+    priv stale: Vec<u64>
+}
+
+@derive(Copy)
+pub struct TextureOptions {
+    /// The most mipmaps to make, counting the full size. A texture that packs unrelated pictures
+    /// needs `2^(levels - 1)` clear pixels between them, or they mix when drawn small.
+    levels: u32 = 16
 }
 
 priv fn create_pipeline(device: sdl3.Device, color_format: u32) -> sdl3.Pipeline needs { sdl3.Sdl } fails { sdl3.Error } {
@@ -101,7 +112,7 @@ priv fn create_pipeline(device: sdl3.Device, color_format: u32) -> sdl3.Pipeline
 }
 
 /// Takes over `device`, and closes it if this fails. `color_format` is the format of the targets
-/// to draw into.
+/// to draw into. With `Linear`, textures get mipmaps, so they stay smooth when drawn small.
 pub fn Renderer.new(move device: sdl3.Device, color_format: u32, filter: sdl3.Filter) -> Renderer needs { sdl3.Sdl } fails { sdl3.Error } {
     errdefer sdl3.Device.close(move device)
     let pipeline = create_pipeline(device, color_format)?
@@ -111,11 +122,11 @@ pub fn Renderer.new(move device: sdl3.Device, color_format: u32, filter: sdl3.Fi
     let blank = device.create_texture(1, 1, [255, 255, 255, 255])?
     errdefer device.release_texture(move blank)
     let stream = device.create_stream_buffer(INITIAL_SPRITES * vein2d.INSTANCE_FLOATS)?
-    Renderer { device, pipeline, sampler, blank, stream, textures: std.SlotMap.new() }
+    Renderer { device, pipeline, sampler, blank, stream, textures: std.SlotMap.new(), mipmaps: filter is .Linear, stale: [] }
 }
 
 pub fn Renderer.close(move r: Renderer) needs { sdl3.Sdl } {
-    let Renderer { device, pipeline, sampler, blank, stream, textures } = move r
+    let Renderer { device, pipeline, sampler, blank, stream, textures, .. } = move r
     let owned = std.SlotMap.into_values(move textures)
     owned.drain_with { move t => device.release_texture(move t) }
     device.release_stream_buffer(move stream)
@@ -130,21 +141,23 @@ pub fn Renderer.device(r: Renderer) -> view sdl3.Device { r.device }
 /// Adds a texture of straight-alpha RGBA bytes, top row first. It lives until `release_texture` or
 /// the renderer closes.
 pub fn Renderer.add_texture(mut r: Renderer, width: u32, height: u32, rgba: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
-    r.add_premultiplied(width, height, premultiply(rgba))?
+    r.add_premultiplied(width, height, premultiply(rgba), .{})?
 }
 
 /// `add_texture` for colors that are already multiplied by their alpha.
-pub fn Renderer.add_premultiplied(mut r: Renderer, width: u32, height: u32, rgba: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
-    let texture = r.device.create_texture(width, height, rgba)?
+pub fn Renderer.add_premultiplied(mut r: Renderer, width: u32, height: u32, rgba: [u8], options: TextureOptions) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
+    let texture = r.device.create_mipmapped_texture(width, height, rgba, if r.mipmaps { options.levels } else { 1 })?
     let raw = r.textures.insert(move texture).raw()
+    if r.mipmaps { r.stale.push(raw) }
     vein2d.Texture { id: vein2d.TextureId { raw }, width: width.to_f32(), height: height.to_f32() }
 }
 
 /// Replaces the `width` by `height` pixels at `(x, y)` with premultiplied colors. Frames drawn
 /// before this keep the old ones.
-pub fn Renderer.update_premultiplied(r: Renderer, id: vein2d.TextureId, x: u32, y: u32, width: u32, height: u32, rgba: [u8]) needs { sdl3.Sdl } fails { sdl3.Error } {
+pub fn Renderer.update_premultiplied(mut r: Renderer, id: vein2d.TextureId, x: u32, y: u32, width: u32, height: u32, rgba: [u8]) needs { sdl3.Sdl } fails { sdl3.Error } {
     let .Some(at) = r.texture_index(id) else { fail sdl3.Error { message: "the texture was released" } }
     r.device.update_texture(r.textures.values_view()[at], x, y, width, height, rgba)?
+    if r.mipmaps && !r.stale.contains(id.raw) { r.stale.push(id.raw) }
 }
 
 /// Adds a texture from the bytes of an image file: PNG, JPEG, WebP, GIF (its first frame), BMP, QOI
@@ -201,6 +214,11 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
         r.device.release_stream_buffer(move old)
     }
     commands.stream(r.device, r.stream, data)?
+    // Once per frame, however many glyphs were added to a page since the last one.
+    for raw in r.stale {
+        if r.texture_index(vein2d.TextureId { raw }) is .Some(at) { commands.generate_mipmaps(r.textures.values_view()[at]) }
+    }
+    r.stale.clear()
     commands.vertex_uniforms([width, height, 0.0, 0.0])
 
     let background = sdl3.Color { r: clear.r * clear.a, g: clear.g * clear.a, b: clear.b * clear.a, a: clear.a }

@@ -19,7 +19,7 @@ pub struct Error { message: str }
 @repr(transparent) pub linear struct RenderPass { priv raw: u64 }
 
 /// A texture, with its size in pixels.
-pub linear struct Texture { priv raw: u64, priv width: u32, priv height: u32 }
+pub linear struct Texture { priv raw: u64, priv width: u32, priv height: u32, priv levels: u32 }
 
 /// A vertex buffer whose contents change every frame.
 pub linear struct StreamBuffer { priv staging: u64, priv buffer: u64, priv capacity: u64 }
@@ -40,6 +40,8 @@ pub enum Event {
     MouseUp { button: u32, x: f32, y: f32 }
     /// How far the wheel turned: right and away from the user are positive.
     Wheel { x: f32, y: f32 }
+    /// Two fingers moved on a trackpad: multiply the zoom by `scale`. Needs SDL 3.4.
+    Pinch { scale: f32 }
     /// An event this binding doesn't decode yet; `kind` is the `SDL_EventType` value.
     Other { kind: u32 }
 }
@@ -105,6 +107,7 @@ priv const EVENT_MOUSE_MOTION: u32 = 0x400
 priv const EVENT_MOUSE_BUTTON_DOWN: u32 = 0x401
 priv const EVENT_MOUSE_BUTTON_UP: u32 = 0x402
 priv const EVENT_MOUSE_WHEEL: u32 = 0x403
+priv const EVENT_PINCH_UPDATE: u32 = 0x711
 
 /// Mirrors `bsdl_event` in shim.c.
 @repr(C) @derive(Copy)
@@ -144,7 +147,7 @@ pub extern service Sdl {
     priv fn raw_upload_floats(d: Device, b: Buffer, data: [f32]) -> bool = "bsdl_upload_floats"
     priv fn raw_release_buffer(d: Device, b: u64) = "SDL_ReleaseGPUBuffer"
     priv fn raw_create_target_texture(d: Device, format: u32, w: u32, h: u32) -> u64 = "bsdl_create_target_texture"
-    priv fn raw_create_texture(d: Device, w: u32, h: u32) -> u64 = "bsdl_create_texture"
+    priv fn raw_create_texture(d: Device, w: u32, h: u32, levels: u32) -> u64 = "bsdl_create_texture"
     priv fn raw_update_texture(d: Device, t: u64, x: u32, y: u32, w: u32, h: u32, pixels: [u8]) -> bool = "bsdl_update_texture"
     priv fn raw_create_sampler(d: Device, linear_filter: bool) -> Option<Sampler> = "bsdl_create_sampler"
     priv fn raw_release_sampler(d: Device, s: u64) = "SDL_ReleaseGPUSampler"
@@ -154,6 +157,7 @@ pub extern service Sdl {
     priv fn raw_release_texture(d: Device, t: u64) = "SDL_ReleaseGPUTexture"
 
     priv fn raw_acquire_commands(d: Device) -> Option<Commands> = "SDL_AcquireGPUCommandBuffer"
+    priv fn raw_generate_mipmaps(c: Commands, t: u64) = "SDL_GenerateMipmapsForGPUTexture"
     priv fn raw_stream_floats(c: Commands, d: Device, staging: u64, buffer: u64, data: [f32]) -> bool = "bsdl_stream_floats"
     priv fn raw_push_vertex_uniforms(c: Commands, data: [f32]) = "bsdl_push_vertex_uniforms"
     priv fn raw_acquire_swapchain(c: Commands, w: Window, mut out: u64) -> bool = "bsdl_acquire_swapchain"
@@ -204,6 +208,7 @@ pub fn poll_event() -> Option<Event> needs { Sdl } {
         k if k == EVENT_MOUSE_BUTTON_DOWN => .MouseDown { button, x, y }
         k if k == EVENT_MOUSE_BUTTON_UP => .MouseUp { button, x, y }
         k if k == EVENT_MOUSE_WHEEL => .Wheel { x, y }
+        k if k == EVENT_PINCH_UPDATE => .Pinch { scale: x }
         _ => .Other { kind }
     }
     .Some(event)
@@ -341,10 +346,24 @@ pub const MAX_TEXTURE_SIZE: u32 = 16384
 
 /// A texture to sample from, holding RGBA bytes with the top row first.
 pub fn Device.create_texture(d: Device, width: u32, height: u32, rgba: [u8]) -> Texture needs { Sdl } fails { Error } {
+    d.create_mipmapped_texture(width, height, rgba, 1)?
+}
+
+/// `create_texture` with room for smaller copies, each half the size of the one before, so that it
+/// looks smooth when it is drawn small. `levels` counts the full size too, and is cut down to what
+/// the size allows. The copies are blank until `Commands.generate_mipmaps`.
+pub fn Device.create_mipmapped_texture(d: Device, width: u32, height: u32, rgba: [u8], levels: u32) -> Texture needs { Sdl } fails { Error } {
     check_texture_size(width, height)?
-    let raw = Sdl.raw_create_texture(d, width, height)
+    let most: u32 = 1
+    let longest = std.num.max(width, height)
+    while longest > 1 {
+        longest /= 2
+        most += 1
+    }
+    let count = std.num.clamp(levels, 1, most)
+    let raw = Sdl.raw_create_texture(d, width, height, count)
     if raw == 0 { fail last_error() }
-    let t = Texture { raw, width, height }
+    let t = Texture { raw, width, height, levels: count }
     errdefer d.release_texture(move t)
     d.update_texture(t, 0, 0, width, height, rgba)?
     t
@@ -369,7 +388,7 @@ priv fn check_texture_size(width: u32, height: u32) fails { Error } {
     }
 }
 
-/// How a shader reads between pixels. Coordinates outside the texture use its edge.
+/// How a shader reads between pixels. `Linear` also uses a texture's smaller copies, if it has any. Coordinates outside the texture use its edge.
 pub fn Device.create_sampler(d: Device, filter: Filter) -> Sampler needs { Sdl } fails { Error } {
     created(Sdl.raw_create_sampler(d, filter is .Linear))?
 }
@@ -384,7 +403,7 @@ pub fn Device.create_target_texture(d: Device, width: u32, height: u32) -> Textu
     check_texture_size(width, height)?
     let raw = Sdl.raw_create_target_texture(d, RGBA8, width, height)
     if raw == 0 { fail last_error() }
-    Texture { raw, width, height }
+    Texture { raw, width, height, levels: 1 }
 }
 
 pub fn Device.release_texture(d: Device, move t: Texture) needs { Sdl } {
@@ -419,6 +438,12 @@ pub fn Commands.window_target(c: Commands, w: Window) -> Option<Target> needs { 
 pub fn Commands.stream(c: Commands, d: Device, b: StreamBuffer, data: [f32]) needs { Sdl } fails { Error } {
     if data.len() > b.capacity { fail Error { message: "data is larger than the stream buffer" } }
     if !data.is_empty() { check(Sdl.raw_stream_floats(c, d, b.staging, b.buffer, data))? }
+}
+
+/// Makes the smaller copies of `t` from its full size. Call it before `begin_pass`, after every
+/// change to the pixels. Does nothing for a texture without copies.
+pub fn Commands.generate_mipmaps(c: Commands, t: Texture) needs { Sdl } {
+    if t.levels > 1 { Sdl.raw_generate_mipmaps(c, t.raw) }
 }
 
 /// Sets uniform buffer 0 of the vertex shader for the draws recorded after this.

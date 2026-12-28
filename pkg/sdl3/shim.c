@@ -51,6 +51,11 @@ bool bsdl_poll_event(bsdl_event *out) {
         out->x = e.wheel.x;
         out->y = e.wheel.y;
         break;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    case SDL_EVENT_PINCH_UPDATE:
+        out->x = e.pinch.scale;
+        break;
+#endif
     }
     return true;
 }
@@ -176,15 +181,17 @@ bool bsdl_upload_floats(SDL_GPUDevice *device, SDL_GPUBuffer *buffer, const floa
     return ok;
 }
 
-SDL_GPUTexture *bsdl_create_texture(SDL_GPUDevice *device, uint32_t width, uint32_t height) {
+/* SDL makes mipmaps by rendering, so a texture with more than one level is a target too. */
+SDL_GPUTexture *bsdl_create_texture(SDL_GPUDevice *device, uint32_t width, uint32_t height,
+                                    uint32_t levels) {
     SDL_GPUTextureCreateInfo info = {
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-        .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER,
+        .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (levels > 1 ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0),
         .width = width,
         .height = height,
         .layer_count_or_depth = 1,
-        .num_levels = 1,
+        .num_levels = levels,
     };
     return SDL_CreateGPUTexture(device, &info);
 }
@@ -222,6 +229,9 @@ SDL_GPUSampler *bsdl_create_sampler(SDL_GPUDevice *device, bool linear) {
     SDL_GPUSamplerCreateInfo info = {
         .min_filter = filter,
         .mag_filter = filter,
+        .mipmap_mode =
+            linear ? SDL_GPU_SAMPLERMIPMAPMODE_LINEAR : SDL_GPU_SAMPLERMIPMAPMODE_NEAREST,
+        .max_lod = linear ? 1000.0f : 0.0f,
         .address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE,
         .address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE,
         .address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE,

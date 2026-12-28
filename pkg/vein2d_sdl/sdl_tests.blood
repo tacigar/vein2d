@@ -204,3 +204,33 @@ test "a blurred shape fades across its edge" {
         assert inside < 255 && inside > 128 && outside < 128 && outside > 0
     }
 }
+
+/// A checkerboard of single black and white pixels.
+priv fn checks(size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..size * size {
+        let c: u8 = if (i % size + i / size) % 2 == 0 { 255 } else { 0 }
+        out.push(c)
+        out.push(c)
+        out.push(c)
+        out.push(255)
+    }
+    out
+}
+
+@target(os: "macos")
+test "a texture drawn small averages its pixels, also after an update" {
+    provide { sdl3.Sdl } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = Renderer.new(sdl3.Device.open(true)?, sdl3.RGBA8, .Linear)?
+        defer Renderer.close(move r)
+        let t = r.add_texture(64, 64, checks(64))?
+        let list = vein2d.DrawList.new()
+        list.push(vein2d.Sprite { texture: t.id, width: 8.0, height: 8.0 }, vein2d.Transform.at(8.0, 8.0))
+        let (grey, _, _) = pixel(render(mut r, list)?, 8, 8)
+        assert grey > 120 && grey < 136
+        r.update_premultiplied(t.id, 0, 0, 64, 64, Vec.filled<u8>(64 * 64 * 4, 255))?
+        assert pixel(render(mut r, list)?, 8, 8) == (255, 255, 255)
+    }
+}

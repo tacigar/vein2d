@@ -94,3 +94,31 @@ test "a glyph larger than a page gets a page that fits" {
         assert font.pages.len() == 2 && font.pages[0].texture.width > 1024.0
     }
 }
+
+@target(os: "macos")
+test "an outline surrounds the letters without changing the label's size" {
+    provide { sdl3.Sdl, coretext.CoreText } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = vein2d.sdl.Renderer.new(sdl3.Device.open(true)?, sdl3.RGBA8, .Linear)?
+        defer vein2d.sdl.Renderer.close(move r)
+        let font = Font.system(32.0, 1.0)?
+        defer Font.close(move font, mut r)
+        let green = vein2d.Color { r: 0.0, g: 1.0, b: 0.0 }
+        let blue = vein2d.Color { r: 0.0, g: 0.0, b: 1.0 }
+        let plain = font.label(mut r, "HI", color: green)?
+        let label = font.label(mut r, "HI", color: green, outline: 3.0, outline_color: blue)?
+        assert label.width == plain.width && label.height == plain.height
+        // Both outlines come first, then both letters.
+        assert [p.sprite.tint == blue for p in label.parts] == [true, true, false, false]
+        assert label.margin > plain.margin
+        assert brightest(render(mut r, plain)?, 0, SIZE.to_u64()) == (0, 255, 0)
+        assert brightest(render(mut r, label)?, 0, SIZE.to_u64()) == (0, 255, 255)
+        // The same letters again, and at another thickness.
+        let known = font.cuts.len()
+        let _ = font.label(mut r, "IH", outline: 3.0)?
+        assert font.cuts.len() == known
+        let _ = font.label(mut r, "IH", outline: 4.0)?
+        assert font.cuts.len() == known + 2
+    }
+}
