@@ -39,3 +39,33 @@ pub fn bench_push_10k(mut b: std.perf.Bencher) -> u64 {
     }
     list.len()
 }
+
+priv fn cloud() -> vein2d.Particles {
+    let p = vein2d.Particles.new(vein2d.Look { pull_y: 10.0, drag: 1.0 })
+    p.emit(10000, .{ width: 1000.0, height: 1000.0, max_speed: 50.0, min_seconds: 1000000.0, max_seconds: 1000001.0 })
+    p
+}
+
+/// Moves 10000 particles and puts them in a node.
+pub fn bench_particles_step_10k(mut b: std.perf.Bencher) -> u64 {
+    let p = cloud()
+    let n = vein2d.Node {}
+    while b.step() {
+        p.step(0.001)
+        p.show(mut n)
+    }
+    n.dots.len()
+}
+
+/// Draws 10000 dots.
+pub fn bench_push_dots_10k(mut b: std.perf.Bencher) -> u64 {
+    let n = vein2d.Node {}
+    cloud().show(mut n)
+    let list = vein2d.DrawList.new()
+    list.set_bounds(.Some(vein2d.Rect { x: -1000.0, y: -1000.0, w: 2000.0, h: 2000.0 }))
+    while b.step() {
+        list.clear()
+        list.push_dots(n.dots, 1.0, vein2d.Transform.at(1.0, 2.0))
+    }
+    list.len()
+}
