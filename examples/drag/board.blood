@@ -1,0 +1,57 @@
+/// The cards and how they answer the mouse. It needs no window, so tests can drive it.
+namespace drag
+
+/// A card being held, and where the mouse holds it relative to the card's position.
+@derive(Copy)
+priv struct Held { card: vein2d.NodeId, dx: f32, dy: f32 }
+
+pub struct Board {
+    scene: vein2d.Scene
+    /// Holds the cards. It is turned and scaled, to show that dragging still follows the mouse.
+    table: vein2d.NodeId
+    hovered: Option<vein2d.NodeId>
+    priv held: Option<Held>
+}
+
+pub fn Board.new(texture: vein2d.TextureId) -> Board {
+    let scene = vein2d.Scene.new()
+    let table = scene.add(scene.root(), vein2d.Node { x: 450.0, y: 350.0, rotation: -0.12, scale_x: 1.2, scale_y: 1.2 })
+    for i in 0..5u64 {
+        let n = i.to_f32()
+        let tint = vein2d.Color { r: 0.35 + n * 0.15, g: 0.8 - n * 0.1, b: 1.0 - n * 0.15 }
+        let card = scene.add(table, vein2d.Node {
+            x: (n - 2.0) * 80.0
+            y: (n - 2.0) * 20.0
+            rotation: (n - 2.0) * 0.1
+            sprite: .Some(vein2d.Sprite { texture, width: 110.0, height: 150.0, tint })
+        })
+        // A mark that moves with its card. The card, not the mark, should answer the mouse.
+        let mark = vein2d.Sprite { texture, width: 30.0, height: 30.0, tint: vein2d.Color { a: 0.7 } }
+        let _ = scene.add(card, vein2d.Node { x: -30.0, y: -50.0, touchable: false, sprite: .Some(mark) })
+    }
+    Board { scene, table, hovered: .None, held: .None }
+}
+
+pub fn Board.press(mut b: Board, x: f32, y: f32) {
+    let .Some(card) = b.scene.hit(x, y) else { return }
+    let .Some((tx, ty)) = b.scene.to_local(b.table, x, y) else { return }
+    let node = b.scene.node(card)
+    b.held = .Some(Held { card, dx: node.x - tx, dy: node.y - ty })
+    b.scene.bring_to_front(card)
+}
+
+pub fn Board.point(mut b: Board, x: f32, y: f32) {
+    if b.held is .Some(held) && b.scene.to_local(b.table, x, y) is .Some(at) {
+        b.scene.update(held.card) { mut n =>
+            n.x = at.0 + held.dx
+            n.y = at.1 + held.dy
+        }
+    }
+    let now = b.scene.hit(x, y)
+    if now == b.hovered { return }
+    if b.hovered is .Some(old) { b.scene.update(old) { mut n => n.scale_x = 1.0; n.scale_y = 1.0 } }
+    if now is .Some(card) { b.scene.update(card) { mut n => n.scale_x = 1.08; n.scale_y = 1.08 } }
+    b.hovered = now
+}
+
+pub fn Board.release(mut b: Board) { b.held = .None }

@@ -1,0 +1,38 @@
+namespace drag
+
+priv fn board() -> Board { Board.new(vein2d.TextureId { index: 0 }) }
+
+/// Where a card's center is on screen.
+priv fn center(b: Board, card: vein2d.NodeId) -> (f32, f32) {
+    let t = b.scene.world_transform(card)
+    (t.x, t.y)
+}
+
+test "a pressed card comes to the front and follows the mouse until released" {
+    let b = board()
+    let card = b.scene.children(b.table)[0]
+    let (x, y) = center(b, card)
+    b.press(x + 5.0, y + 3.0)
+    let cards = b.scene.children(b.table)
+    assert cards[cards.len() - 1] == card
+    b.point(x + 105.0, y - 47.0)
+    let (moved_x, moved_y) = center(b, card)
+    assert std.f32.abs(moved_x - x - 100.0) < 0.01 && std.f32.abs(moved_y - y + 50.0) < 0.01
+    b.release()
+    b.point(0.0, 0.0)
+    assert center(b, card) == (moved_x, moved_y)
+}
+
+test "the mark on a card doesn't take the mouse, and an empty spot does nothing" {
+    let b = board()
+    let card = b.scene.children(b.table)[4]
+    let mark = b.scene.children(card)[0]
+    let (x, y) = center(b, mark)
+    b.point(x, y)
+    assert b.hovered == .Some(card) && b.scene.node(card).scale_x > 1.0
+    b.point(0.0, 0.0)
+    assert b.hovered == .None && b.scene.node(card).scale_x == 1.0
+    b.press(0.0, 0.0)
+    b.point(50.0, 50.0)
+    assert center(b, mark) == (x, y)
+}

@@ -1,0 +1,51 @@
+/// Pick up the cards with the left mouse button. An optional argument stops after that many frames.
+namespace drag
+
+/// Hands waiting events to the board. Returns false once the user asks to quit.
+priv fn handle_events(mut b: Board) -> bool needs { sdl3.Sdl } {
+    while sdl3.poll_event() is .Some(event) {
+        match event {
+            .Quit => return false
+            .KeyDown { key } if key == sdl3.KEY_ESCAPE => return false
+            .MouseMove { x, y } => b.point(x, y)
+            .MouseDown { button, x, y } if button == sdl3.BUTTON_LEFT => b.press(x, y)
+            .MouseUp { button, .. } if button == sdl3.BUTTON_LEFT => b.release()
+            _ => {}
+        }
+    }
+    true
+}
+
+priv fn run(max_frames: u64) needs { sdl3.Sdl } fails { sdl3.Error } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let window = vein2d.sdl.Window.open("vein2d: drag", 900, 700, .Linear)?
+    defer vein2d.sdl.Window.close(move window)
+    let board = Board.new(window.add_texture(1, 1, [255, 255, 255, 255])?)
+    let list = vein2d.DrawList.new()
+    let frames: u64 = 0
+    while frames < max_frames && handle_events(mut board) {
+        list.clear()
+        board.scene.draw(mut list)
+        let _ = window.draw(vein2d.Color { r: 0.1, g: 0.12, b: 0.16 }, list)?
+        frames += 1
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sdl3.Sdl } {
+        let args = std.os.args()
+        let max_frames = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { std.u64.MAX }
+        if max_frames == 0 {
+            std.sys.Stdio.eprintln("usage: drag [FRAMES]")
+            return 2
+        }
+        try {
+            run(max_frames)?
+            0
+        } catch { sdl3.Error { message } => {
+            std.sys.Stdio.eprintln("SDL: $message")
+            1
+        } }
+    }
+}

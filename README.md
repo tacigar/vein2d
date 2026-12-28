@@ -21,6 +21,7 @@ blood run triangle.main          # Escape quits
 blood run triangle.main -- 60    # stops after 60 frames
 blood run sprites.main           # 10000 bouncing sprites
 blood run orbits.main            # planets and moons in a scene tree
+blood run drag.main              # cards to pick up with the mouse
 
 # Without waiting for the display, and with frame times printed at the end:
 blood build sprites.main -o build/sprites && ./build/sprites 100000 600
@@ -28,6 +29,7 @@ blood build sprites.main -o build/sprites && ./build/sprites 100000 600
 
 ## Known gaps
 
+- `Scene.hit` tests sprite rectangles, so the transparent corners of a round sprite count.
 - With vsync on, SDL's Metal backend sometimes doesn't wait for the display (a plain C program does
   the same). `vein2d.sdl.Window` caps the frame rate itself; the `triangle` example, which uses
   `sdl3` alone, doesn't.

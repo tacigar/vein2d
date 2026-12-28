@@ -1,0 +1,10 @@
+/// Cards to pick up with the mouse, using `Scene.hit`.
+Package {
+    name: "drag"
+    entry: "drag.main"
+    deps: [
+        Dep { name: "sdl3", allow_ffi: true },
+        Dep { name: "vein2d" },
+        Dep { name: "vein2d.sdl", allow_ffi: true },
+    ]
+}
