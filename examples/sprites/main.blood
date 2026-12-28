@@ -109,7 +109,7 @@ priv fn run(count: u64, max_frames: Option<u64>) -> Timing needs { sdl3.Sdl, std
         let (width, height) = window.size()?
         step(mut bodies, seconds, width, height)
         list.clear()
-        for b in bodies { list.push(b.sprite, vein2d.Transform.from_parts(b.x, b.y, b.angle, 1.0, 1.0)) }
+        for b in bodies { list.push_sprite(b.sprite, vein2d.Transform.from_parts(b.x, b.y, b.angle, 1.0, 1.0)) }
         let built = std.sys.Clock.now()
         let shown = window.draw(vein2d.Color { r: 0.05, g: 0.05, b: 0.09 }, list)?
 

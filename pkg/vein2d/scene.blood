@@ -272,7 +272,7 @@ priv fn draw_node(s: Scene, entry: Entry, t: Transform, alpha: f32, mut list: Dr
         }, t)
     }
     if entry.node.curve is .Some(curve) { list.push_curve(Curve { color: curve.color.faded(alpha), ..curve }, t) }
-    if entry.node.sprite is .Some(sprite) { list.push(faded(sprite, alpha), t) }
+    if entry.node.sprite is .Some(sprite) { list.push_sprite(faded(sprite, alpha), t) }
     if entry.node.label is .Some(label) { list.push_label(label, alpha, t) }
     if !entry.node.dots.is_empty() { list.push_dots(entry.node.dots, alpha, t) }
     if entry.children.is_empty() { return }

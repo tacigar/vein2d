@@ -334,7 +334,7 @@ priv fn seen(mut l: DrawList, x: f32, y: f32, width: f32, height: f32, t: Transf
 priv const EDGE: f32 = 1.5
 
 /// Draws `s` on top of everything already in the list, and never changes the order to save work.
-pub fn DrawList.push(mut l: DrawList, s: Sprite, t: Transform) {
+pub fn DrawList.push_sprite(mut l: DrawList, s: Sprite, t: Transform) {
     if seen(mut l, -s.width * s.anchor_x, -s.height * s.anchor_y, s.width, s.height, t) is .None { return }
     l.push_seen(s, 0.0, 0.0, 1.0, t)
 }

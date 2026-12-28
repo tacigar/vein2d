@@ -26,9 +26,9 @@ test "sprites land where the list puts them, the right way up" {
         // Top row red, green; bottom row blue, white.
         let t = r.add_texture(2, 2, [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255])?
         let list = vein2d.DrawList.new()
-        list.push(vein2d.Sprite { texture: t.id, width: 8.0, height: 8.0 }, vein2d.Transform.at(8.0, 8.0))
+        list.push_sprite(vein2d.Sprite { texture: t.id, width: 8.0, height: 8.0 }, vein2d.Transform.at(8.0, 8.0))
         // The bottom-left quarter of the texture alone, turned a quarter and stretched.
-        list.push(
+        list.push_sprite(
             vein2d.Sprite { texture: t.id, width: 4.0, height: 2.0, uv: vein2d.Rect { x: 0.0, y: 0.5, width: 0.5, height: 0.5 } },
             vein2d.Transform.from_parts(24.0, 24.0, std.f32.HALF_PI, 2.0, 1.0),
         )
@@ -54,9 +54,9 @@ test "later sprites blend over earlier ones with another texture" {
         let blue = r.add_texture(1, 1, [0, 0, 255, 128])?
         let list = vein2d.DrawList.new()
         let whole = vein2d.Transform.at(16.0, 16.0)
-        list.push(vein2d.Sprite { texture: red.id, width: 32.0, height: 32.0 }, whole)
-        list.push(vein2d.Sprite { texture: blue.id, width: 32.0, height: 32.0 }, whole)
-        list.push(vein2d.Sprite { texture: red.id, width: 8.0, height: 8.0, tint: vein2d.Color { a: 0.0 } }, whole)
+        list.push_sprite(vein2d.Sprite { texture: red.id, width: 32.0, height: 32.0 }, whole)
+        list.push_sprite(vein2d.Sprite { texture: blue.id, width: 32.0, height: 32.0 }, whole)
+        list.push_sprite(vein2d.Sprite { texture: red.id, width: 8.0, height: 8.0, tint: vein2d.Color { a: 0.0 } }, whole)
         assert list.batches().len() == 1 && list.len() == 2
         let (red_part, green_part, blue_part) = pixel(render(mut r, list)?, 16, 16)
         assert red_part >= 126 && red_part <= 128 && green_part == 0
@@ -74,9 +74,9 @@ test "a list larger than the buffer grows it, and an empty list still clears" {
         let t = r.add_texture(1, 1, [0, 255, 0, 255])?
         let list = vein2d.DrawList.new()
         for _ in 0..INITIAL_SPRITES * 3 {
-            list.push(vein2d.Sprite { texture: t.id, width: 1.0, height: 1.0 }, vein2d.Transform.at(-50.0, -50.0))
+            list.push_sprite(vein2d.Sprite { texture: t.id, width: 1.0, height: 1.0 }, vein2d.Transform.at(-50.0, -50.0))
         }
-        list.push(vein2d.Sprite { texture: t.id, width: 8.0, height: 8.0 }, vein2d.Transform.at(16.0, 16.0))
+        list.push_sprite(vein2d.Sprite { texture: t.id, width: 8.0, height: 8.0 }, vein2d.Transform.at(16.0, 16.0))
         assert pixel(render(mut r, list)?, 16, 16) == (0, 255, 0)
         list.clear()
         assert pixel(render(mut r, list)?, 16, 16) == (0, 0, 0)
@@ -102,7 +102,7 @@ test "an image file becomes a texture of its own size" {
         let t = r.add_image(PNG)?
         assert t.width == 2.0 && t.height == 1.0
         let list = vein2d.DrawList.new()
-        list.push(t.sprite(), vein2d.Transform.from_parts(16.0, 16.0, 0.0, 8.0, 8.0))
+        list.push_sprite(t.sprite(), vein2d.Transform.from_parts(16.0, 16.0, 0.0, 8.0, 8.0))
         let p = render(mut r, list)?
         assert pixel(p, 12, 16) == (255, 128, 0)
         let (red, green, blue) = pixel(p, 20, 16)
@@ -127,13 +127,13 @@ test "a released texture can't be drawn, even after another takes its place" {
         let place = vein2d.Transform.from_parts(16.0, 16.0, 0.0, 32.0, 32.0)
 
         let list = vein2d.DrawList.new()
-        list.push(old.sprite(), place)
+        list.push_sprite(old.sprite(), place)
         assert (try render(mut r, list)) is .Err(_)
         list.clear()
-        list.push(new.sprite(), place)
+        list.push_sprite(new.sprite(), place)
         assert pixel(render(mut r, list)?, 16, 16) == (0, 255, 0)
         list.clear()
-        list.push(kept.sprite(), place)
+        list.push_sprite(kept.sprite(), place)
         assert pixel(render(mut r, list)?, 16, 16) == (0, 0, 255)
     }
 }
@@ -178,7 +178,7 @@ test "every texture of a full batch, and of the next, reaches its own sprite" {
         let list = vein2d.DrawList.new()
         for i in 0..20u64 {
             let t = r.add_texture(1, 1, [(i * 12).to_u8(), 255, 0, 255])?
-            list.push(vein2d.Sprite { texture: t.id, width: 4.0, height: 4.0 }, vein2d.Transform.at((i % 8).to_f32() * 4.0 + 2.0, (i / 8).to_f32() * 4.0 + 2.0))
+            list.push_sprite(vein2d.Sprite { texture: t.id, width: 4.0, height: 4.0 }, vein2d.Transform.at((i % 8).to_f32() * 4.0 + 2.0, (i / 8).to_f32() * 4.0 + 2.0))
         }
         assert list.batches().len() == 2
         let p = render(mut r, list)?
@@ -227,7 +227,7 @@ test "a texture drawn small averages its pixels, also after an update" {
         defer Renderer.close(move r)
         let t = r.add_texture(64, 64, checks(64))?
         let list = vein2d.DrawList.new()
-        list.push(vein2d.Sprite { texture: t.id, width: 8.0, height: 8.0 }, vein2d.Transform.at(8.0, 8.0))
+        list.push_sprite(vein2d.Sprite { texture: t.id, width: 8.0, height: 8.0 }, vein2d.Transform.at(8.0, 8.0))
         let (grey, _, _) = pixel(render(mut r, list)?, 8, 8)
         assert grey > 120 && grey < 136
         r.update_premultiplied(t.id, 0, 0, 64, 64, Vec.filled<u8>(64 * 64 * 4, 255))?
@@ -255,7 +255,7 @@ test "updates wait for the next frame, and those of a released texture are dropp
         assert (try r.update_premultiplied(t.id, 3, 0, 2, 1, Vec.filled<u8>(8, 0))) is .Err(_)
         r.release_texture(gone.id)
         let list = vein2d.DrawList.new()
-        list.push(vein2d.Sprite { anchor_x: 0.0, anchor_y: 0.0, ..t.sprite() }, vein2d.Transform {})
+        list.push_sprite(vein2d.Sprite { anchor_x: 0.0, anchor_y: 0.0, ..t.sprite() }, vein2d.Transform {})
         let p = render(mut r, list)?
         assert pixel(p, 0, 0) == (0, 0, 0) && pixel(p, 1, 0) == (255, 0, 0) && pixel(p, 2, 0) == (0, 255, 0)
         assert pixel(p, 0, 3) == (0, 0, 255) && pixel(p, 3, 3) == (0, 0, 0)
@@ -275,7 +275,7 @@ test "clips cut sprites and shapes, also when turned, nested or rounded" {
         let middle = vein2d.Transform.at(16.0, 16.0)
         let outer = vein2d.Clip { rect: vein2d.Rect { x: 4.0, y: 6.0, width: 20.0, height: 20.0 } }
         assert list.push_clip(outer, vein2d.Transform {})
-        list.push(cover, middle)
+        list.push_sprite(cover, middle)
         let p = render(mut r, list)?
         assert pixel(p, 4, 6) == (255, 255, 255) && pixel(p, 23, 25) == (255, 255, 255)
         assert pixel(p, 3, 10) == (0, 0, 0) && pixel(p, 24, 10) == (0, 0, 0) && pixel(p, 10, 5) == (0, 0, 0) && pixel(p, 10, 26) == (0, 0, 0)
@@ -293,12 +293,12 @@ test "clips cut sprites and shapes, also when turned, nested or rounded" {
         list.clear()
         let centered = vein2d.Rect { x: -8.0, y: -8.0, width: 16.0, height: 16.0 }
         assert list.push_clip(.{ rect: centered }, vein2d.Transform.from_parts(16.0, 16.0, std.f32.PI / 4.0, 1.0, 1.0))
-        list.push(cover, middle)
+        list.push_sprite(cover, middle)
         let diamond = render(mut r, list)?
         assert pixel(diamond, 16, 7) == (255, 255, 255) && pixel(diamond, 24, 16) == (255, 255, 255) && pixel(diamond, 9, 9) == (0, 0, 0)
         list.clear()
         assert list.push_clip(.{ rect: centered, radius: 8.0 }, middle)
-        list.push(cover, middle)
+        list.push_sprite(cover, middle)
         let circle = render(mut r, list)?
         assert pixel(circle, 16, 9) == (255, 255, 255) && pixel(circle, 9, 9) == (0, 0, 0) && pixel(circle, 11, 11) == (255, 255, 255)
     }
@@ -327,8 +327,8 @@ test "a layer fades like one picture, alone or in another layer, and clips cut i
 
         // Red to the left and blue over it, from 4 to 20 and from 12 to 28.
         assert list.push_layer()
-        list.push(red, vein2d.Transform.at(12.0, 16.0))
-        list.push(blue, vein2d.Transform.at(20.0, 16.0))
+        list.push_sprite(red, vein2d.Transform.at(12.0, 16.0))
+        list.push_sprite(blue, vein2d.Transform.at(20.0, 16.0))
         list.pop_layer(0.5)
         let p = render(mut r, list)?
         assert close(pixel(p, 5, 16), (128, 0, 0)) && close(pixel(p, 15, 16), (0, 0, 128)) && close(pixel(p, 27, 16), (0, 0, 128))
@@ -338,14 +338,14 @@ test "a layer fades like one picture, alone or in another layer, and clips cut i
         // another, with a clip inside the inner one and one around both.
         list.clear()
         assert list.push_layer()
-        list.push(vein2d.Sprite { width: 4.0, height: 4.0, ..red }, vein2d.Transform.at(2.0, 2.0))
+        list.push_sprite(vein2d.Sprite { width: 4.0, height: 4.0, ..red }, vein2d.Transform.at(2.0, 2.0))
         list.pop_layer(0.5)
         assert list.push_clip(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, width: 32.0, height: 20.0 } }, vein2d.Transform {})
         assert list.push_layer()
-        list.push(red, vein2d.Transform.at(12.0, 16.0))
+        list.push_sprite(red, vein2d.Transform.at(12.0, 16.0))
         assert list.push_layer()
         assert list.push_clip(vein2d.Clip { rect: vein2d.Rect { x: 16.0, y: 0.0, width: 8.0, height: 32.0 } }, vein2d.Transform {})
-        list.push(blue, vein2d.Transform.at(20.0, 16.0))
+        list.push_sprite(blue, vein2d.Transform.at(20.0, 16.0))
         list.pop_clip()
         list.pop_layer(0.5)
         list.pop_layer(0.5)

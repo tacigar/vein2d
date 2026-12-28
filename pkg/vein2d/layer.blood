@@ -159,7 +159,7 @@ pub fn DrawList.pop_layer(mut l: DrawList, alpha: f32) requires l.layer_depth() 
 
     let .Some(sprite) = placed else { return }
     let before = l.used
-    l.push(Sprite { tint: Color { a: alpha }, ..sprite }, Transform.at(e.left, e.top))
+    l.push_sprite(Sprite { tint: Color { a: alpha }, ..sprite }, Transform.at(e.left, e.top))
     if l.used > before { l.pages[layer_page].shown.push((l.current, before / INSTANCE_FLOATS)) }
 }
 

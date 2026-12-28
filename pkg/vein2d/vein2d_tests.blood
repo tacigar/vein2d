@@ -26,8 +26,8 @@ test "within applies the child first and the parent second" {
 
 test "the anchor lands on the transform's origin" {
     let l = DrawList.new()
-    l.push(sprite(A), Transform.at(100.0, 100.0))
-    l.push(Sprite { anchor_x: 0.0, anchor_y: 1.0, ..sprite(A) }, Transform.at(100.0, 100.0))
+    l.push_sprite(sprite(A), Transform.at(100.0, 100.0))
+    l.push_sprite(Sprite { anchor_x: 0.0, anchor_y: 1.0, ..sprite(A) }, Transform.at(100.0, 100.0))
     let d = l.instances()
     assert d[0] == 10.0 && d[1] == 0.0 && d[2] == 0.0 && d[3] == 20.0
     assert d[4] == 95.0 && d[5] == 90.0
@@ -42,8 +42,8 @@ priv fn kinds(l: DrawList) -> Vec<u32> {
 
 test "a batch holds 16 textures, and the 17th starts another" {
     let l = DrawList.new()
-    for i in 0..17u64 { l.push(sprite(TextureId { raw: i }), Transform {}) }
-    l.push(sprite(TextureId { raw: 0 }), Transform {})
+    for i in 0..17u64 { l.push_sprite(sprite(TextureId { raw: i }), Transform {}) }
+    l.push_sprite(sprite(TextureId { raw: 0 }), Transform {})
     assert l.batches() == [
         Batch { first: 0, count: 16, first_texture: 0, texture_count: 16 },
         Batch { first: 16, count: 2, first_texture: 16, texture_count: 2 },
@@ -55,20 +55,20 @@ test "a batch holds 16 textures, and the 17th starts another" {
 test "whatever lies outside the bounds is left out, however it is turned" {
     let l = DrawList.new()
     l.set_bounds(.Some(Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }))
-    l.push(sprite(A), Transform.at(50.0, 50.0))
-    l.push(sprite(A), Transform.at(-4.0, 50.0))
+    l.push_sprite(sprite(A), Transform.at(50.0, 50.0))
+    l.push_sprite(sprite(A), Transform.at(-4.0, 50.0))
     // 10 wide and 20 high, so it reaches the bounds only once it is turned a quarter.
-    l.push(sprite(A), Transform.from_parts(-8.0, 50.0, std.f32.HALF_PI, 1.0, 1.0))
+    l.push_sprite(sprite(A), Transform.from_parts(-8.0, 50.0, std.f32.HALF_PI, 1.0, 1.0))
     assert l.len() == 3
-    l.push(sprite(A), Transform.at(-8.0, 50.0))
-    l.push(sprite(A), Transform.at(50.0, 112.0))
+    l.push_sprite(sprite(A), Transform.at(-8.0, 50.0))
+    l.push_sprite(sprite(A), Transform.at(50.0, 112.0))
     l.push_shape(Shape { width: 10.0, height: 10.0 }, Transform.at(107.0, 50.0))
     assert l.len() == 3
     // The blur reaches in even though the shape doesn't.
     l.push_shape(Shape { width: 10.0, height: 10.0, blur: 8.0 }, Transform.at(107.0, 50.0))
     assert l.len() == 4
     l.set_bounds(.None)
-    l.push(sprite(A), Transform.at(900.0, 900.0))
+    l.push_sprite(sprite(A), Transform.at(900.0, 900.0))
     assert l.len() == 5
 }
 
@@ -83,7 +83,7 @@ test "colors keep every byte, including those that make the float a NaN" {
 
 priv fn fill(mut l: DrawList) {
     l.clear()
-    for _ in 0..100 { l.push(sprite(A), Transform {}) }
+    for _ in 0..100 { l.push_sprite(sprite(A), Transform {}) }
 }
 
 @budget(max_heap_allocs: 0)
@@ -120,9 +120,9 @@ test "shapes join any batch without using a texture" {
     let square = Shape { width: 4.0, height: 4.0 }
     l.push_shape(square, Transform {})
     assert l.batches() == [Batch { first: 0, count: 1, first_texture: 0, texture_count: 0 }]
-    l.push(sprite(A), Transform {})
+    l.push_sprite(sprite(A), Transform {})
     l.push_shape(square, Transform {})
-    l.push(sprite(B), Transform {})
+    l.push_sprite(sprite(B), Transform {})
     assert l.batches() == [Batch { first: 0, count: 4, first_texture: 0, texture_count: 2 }]
     assert kinds(l) == [KIND_SHAPE, 0, KIND_SHAPE, 1]
 }

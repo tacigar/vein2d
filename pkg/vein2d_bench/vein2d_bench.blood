@@ -35,7 +35,7 @@ pub fn bench_push_10k(mut b: std.perf.Bencher) -> u64 {
     let t = vein2d.Transform.from_parts(1.0, 2.0, 0.5, 1.0, 1.0)
     while b.step() {
         list.clear()
-        for i in 0..10000u64 { list.push(vein2d.Sprite { texture: vein2d.TextureId { raw: i % 8 }, ..SPRITE }, t) }
+        for i in 0..10000u64 { list.push_sprite(vein2d.Sprite { texture: vein2d.TextureId { raw: i % 8 }, ..SPRITE }, t) }
     }
     list.len()
 }

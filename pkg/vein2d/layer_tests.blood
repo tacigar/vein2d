@@ -46,12 +46,12 @@ priv fn picture(raw: u64) -> Sprite { Sprite { texture: TextureId { raw }, width
 test "a texture keeps its own place on each page" {
     let l = bounded()
     let t = Transform.at(50.0, 50.0)
-    l.push(picture(1), t)
-    l.push(picture(2), t)
+    l.push_sprite(picture(1), t)
+    l.push_sprite(picture(2), t)
     assert l.push_layer()
-    l.push(picture(2), t)
+    l.push_sprite(picture(2), t)
     l.pop_layer(0.5)
-    l.push(picture(2), t)
+    l.push_sprite(picture(2), t)
     assert [l.instances()[i * INSTANCE_FLOATS + 11].to_bits() & 255 for i in 0..4u64] == [0, 1, 2, 1]
     assert l.pages()[0].textures() == [TextureId { raw: 2 }] && l.pages()[0].batches()[0].count == 1
 }
