@@ -1,2 +1,113 @@
-/// A 2D scene that turns into draw commands. It never talks to a window or a GPU.
+/// Sprites that turn into batched draw commands. This package never talks to a window or a GPU:
+/// a backend such as `vein2d.sdl` reads a `DrawList` and draws it.
+///
+/// Coordinates are in points with the origin at the top left, `x` to the right and `y` down.
+/// Angles are in radians and turn clockwise on screen.
 namespace vein2d
+
+/// Straight (not premultiplied) color with components from 0 to 1.
+@derive(Copy, Eq, Show)
+pub struct Color { r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0, a: f32 = 1.0 }
+
+@derive(Copy, Eq, Show)
+pub struct Rect { x: f32, y: f32, w: f32, h: f32 }
+
+/// Names a texture that a backend owns. Only meaningful to the backend that made it.
+@derive(Copy, Eq, Show)
+pub struct TextureId { index: u32 }
+
+/// A 2D affine transform. It maps `(px, py)` to `(a*px + c*py + x, b*px + d*py + y)`.
+@derive(Copy, Eq, Show)
+pub struct Transform { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0, x: f32 = 0.0, y: f32 = 0.0 }
+
+pub fn Transform.at(x: f32, y: f32) -> Transform { Transform { x, y } }
+
+/// Scales, then rotates, then moves to `(x, y)`.
+pub fn Transform.from_parts(x: f32, y: f32, rotation: f32, scale_x: f32, scale_y: f32) -> Transform {
+    let (s, c) = std.f32.sin_cos(rotation)
+    Transform { a: c * scale_x, b: s * scale_x, c: -s * scale_y, d: c * scale_y, x, y }
+}
+
+/// Applies `t` first and `parent` second, as for a child inside its parent.
+pub fn Transform.within(t: Transform, parent: Transform) -> Transform {
+    let (x, y) = parent.apply(t.x, t.y)
+    Transform {
+        a: parent.a * t.a + parent.c * t.b
+        b: parent.b * t.a + parent.d * t.b
+        c: parent.a * t.c + parent.c * t.d
+        d: parent.b * t.c + parent.d * t.d
+        x
+        y
+    }
+}
+
+pub fn Transform.apply(t: Transform, px: f32, py: f32) -> (f32, f32) {
+    (t.a * px + t.c * py + t.x, t.b * px + t.d * py + t.y)
+}
+
+/// A textured rectangle, before it is placed by a `Transform`.
+@derive(Copy, Eq, Show)
+pub struct Sprite {
+    texture: TextureId
+    width: f32
+    height: f32
+    /// The point of the sprite that lands on the transform's origin, as a fraction of its size.
+    anchor_x: f32 = 0.5
+    anchor_y: f32 = 0.5
+    /// The part of the texture to show, as fractions of the texture's size.
+    uv: Rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+    /// Multiplies the texture's color.
+    tint: Color = Color {}
+}
+
+/// Consecutive instances that share a texture, drawn with one call.
+@derive(Copy, Eq, Show)
+pub struct Batch { texture: TextureId, first: u32, count: u32 }
+
+/// Floats per instance in `DrawList.instances`, in this order: the sprite's width vector (2), its
+/// height vector (2), its top-left corner (2), its uv rectangle (4) and its tint (4).
+pub const INSTANCE_FLOATS: u64 = 14
+
+/// One frame's sprites in back-to-front order. Reuse it with `clear` so that a steady scene stops
+/// allocating.
+pub struct DrawList { priv data: Vec<f32>, priv batches: Vec<Batch> }
+
+pub fn DrawList.new() -> DrawList { DrawList { data: [], batches: [] } }
+
+/// Empties the list and keeps its memory.
+pub fn DrawList.clear(mut l: DrawList) {
+    l.data.clear()
+    l.batches.clear()
+}
+
+/// Draws `s` on top of everything already in the list. It joins the last batch when the texture is
+/// the same, and never reorders sprites to make a batch longer.
+pub fn DrawList.push(mut l: DrawList, s: Sprite, t: Transform) {
+    let ux = t.a * s.width
+    let uy = t.b * s.width
+    let vx = t.c * s.height
+    let vy = t.d * s.height
+    let floats: [f32; 14] = [
+        ux, uy, vx, vy,
+        t.x - ux * s.anchor_x - vx * s.anchor_y, t.y - uy * s.anchor_x - vy * s.anchor_y,
+        s.uv.x, s.uv.y, s.uv.w, s.uv.h,
+        s.tint.r, s.tint.g, s.tint.b, s.tint.a,
+    ]
+    let first = l.len().to_u32()
+    for f in floats { l.data.push(f) }
+
+    let n = l.batches.len()
+    if n > 0 && l.batches[n - 1].texture == s.texture {
+        l.batches[n - 1].count += 1
+    } else {
+        l.batches.push(Batch { texture: s.texture, first, count: 1 })
+    }
+}
+
+/// How many sprites are in the list.
+pub fn DrawList.len(l: DrawList) -> u64 { l.data.len() / INSTANCE_FLOATS }
+
+/// `INSTANCE_FLOATS` floats per sprite.
+pub fn DrawList.instances(l: DrawList) -> [f32] { l.data.view_of() }
+
+pub fn DrawList.batches(l: DrawList) -> [Batch] { l.batches.view_of() }

@@ -1,0 +1,60 @@
+namespace vein2d
+
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.0001 }
+
+priv const A: TextureId = TextureId { index: 0 }
+priv const B: TextureId = TextureId { index: 1 }
+
+priv fn sprite(texture: TextureId) -> Sprite { Sprite { texture, width: 10.0, height: 20.0 } }
+
+test "from_parts scales, then rotates clockwise on screen, then moves" {
+    let t = Transform.from_parts(100.0, 50.0, std.f32.HALF_PI, 2.0, 3.0)
+    let (x, y) = t.apply(1.0, 0.0)
+    assert near(x, 100.0) && near(y, 52.0)
+    let (x2, y2) = t.apply(0.0, 1.0)
+    assert near(x2, 97.0) && near(y2, 50.0)
+}
+
+test "within applies the child first and the parent second" {
+    let parent = Transform.from_parts(10.0, 20.0, 0.7, 2.0, 0.5)
+    let child = Transform.from_parts(-3.0, 4.0, -1.1, 1.5, 3.0)
+    let (cx, cy) = child.apply(5.0, 6.0)
+    let (wx, wy) = parent.apply(cx, cy)
+    let (x, y) = child.within(parent).apply(5.0, 6.0)
+    assert near(x, wx) && near(y, wy)
+}
+
+test "the anchor lands on the transform's origin" {
+    let l = DrawList.new()
+    l.push(sprite(A), Transform.at(100.0, 100.0))
+    l.push(Sprite { anchor_x: 0.0, anchor_y: 1.0, ..sprite(A) }, Transform.at(100.0, 100.0))
+    let d = l.instances()
+    assert d[0] == 10.0 && d[1] == 0.0 && d[2] == 0.0 && d[3] == 20.0
+    assert d[4] == 95.0 && d[5] == 90.0
+    assert d[18] == 100.0 && d[19] == 80.0
+}
+
+test "only neighbours with the same texture share a batch" {
+    let l = DrawList.new()
+    for texture in [A, A, B, A] { l.push(sprite(texture), Transform {}) }
+    let batches = l.batches()
+    assert batches.len() == 3
+    assert batches[0] == Batch { texture: A, first: 0, count: 2 }
+    assert batches[1] == Batch { texture: B, first: 2, count: 1 }
+    assert batches[2] == Batch { texture: A, first: 3, count: 1 }
+}
+
+priv fn fill(mut l: DrawList) {
+    l.clear()
+    for _ in 0..100 { l.push(sprite(A), Transform {}) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn refill(mut l: DrawList) { fill(mut l) }
+
+test "refilling a cleared list doesn't allocate" {
+    let l = DrawList.new()
+    fill(mut l)
+    refill(mut l)
+    assert l.len() == 100 && l.batches().len() == 1
+}
