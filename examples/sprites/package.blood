@@ -1,0 +1,10 @@
+/// Many bouncing sprites, to see and measure batched drawing.
+Package {
+    name: "sprites"
+    entry: "sprites.main"
+    deps: [
+        Dep { name: "sdl3", allow_ffi: true },
+        Dep { name: "vein2d" },
+        Dep { name: "vein2d.sdl", allow_ffi: true },
+    ]
+}
