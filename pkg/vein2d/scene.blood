@@ -1,0 +1,170 @@
+/// A tree of nodes that draws itself into a `DrawList`.
+namespace vein2d
+
+/// Names one node of one `Scene`. It goes stale when the node is removed and never names a later
+/// node by accident. Keep each id with its own scene.
+@derive(Copy, Eq, Show)
+pub struct NodeId {
+    /// `SlotMap.Key.raw`. The key itself isn't `Copy`, because `Entry` isn't.
+    priv word: u64
+}
+
+/// What a node looks like. Position, rotation, scale, alpha and visibility also apply to
+/// everything below it. A node without a sprite is a group.
+@derive(Eq, Show)
+pub struct Node {
+    /// Where the node's origin sits, in its parent's coordinates.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Radians, clockwise on screen.
+    rotation: f32 = 0.0
+    scale_x: f32 = 1.0
+    scale_y: f32 = 1.0
+    /// Multiplied into each sprite below, so overlapping sprites in a faded group show through
+    /// each other.
+    alpha: f32 = 1.0
+    visible: bool = true
+    /// Drawn behind the node's children.
+    sprite: Option<Sprite> = .None
+}
+
+pub fn Node.transform(n: Node) -> Transform { Transform.from_parts(n.x, n.y, n.rotation, n.scale_x, n.scale_y) }
+
+/// A node with its place in the tree. The links stay in here so that `Scene.update` can't break them.
+priv struct Entry { node: Node, parent: Option<NodeId>, children: Vec<NodeId> }
+
+/// The move would have put a node inside itself.
+@derive(Copy, Eq, Show)
+pub struct Cycle {}
+
+/// Owns every node. Functions that take an id trap when it is stale; ask `contains` when unsure.
+pub struct Scene { priv entries: std.SlotMap<Entry>, priv root: NodeId }
+
+pub fn Scene.new() -> Scene {
+    let entries: std.SlotMap<Entry> = std.SlotMap.new()
+    let root = NodeId { word: entries.insert(Entry { node: Node {}, parent: .None, children: [] }).raw() }
+    Scene { entries, root }
+}
+
+/// The node above all others. It can move, scale and fade the whole scene, but not be removed.
+pub fn Scene.root(s: Scene) -> NodeId { s.root }
+
+pub fn Scene.contains(s: Scene, id: NodeId) -> bool { s.find(id) is .Some(_) }
+
+/// How many nodes there are, including the root.
+pub fn Scene.len(s: Scene) -> u64 { s.entries.len() }
+
+@inline
+priv fn Scene.find(s: Scene, id: NodeId) -> Option<u64> {
+    match std.SlotMap.Key.from_raw<Entry>(id.word) {
+        .Some(key) => s.entries.index_of(key)
+        .None => .None
+    }
+}
+
+@inline
+priv fn Scene.index(s: Scene, id: NodeId) -> u64 requires s.contains(id) {
+    s.find(id) ?? 0
+}
+
+/// Adds `node` in front of `parent`'s other children.
+pub fn Scene.add(mut s: Scene, parent: NodeId, move node: Node) -> NodeId requires s.contains(parent) {
+    let id = NodeId { word: s.entries.insert(Entry { node: move node, parent: .Some(parent), children: [] }).raw() }
+    let at = s.index(parent)
+    let entries = s.entries.values_mut()
+    entries[at].children.push(id)
+    id
+}
+
+/// Removes `id` and everything below it.
+pub fn Scene.remove(mut s: Scene, id: NodeId) requires s.contains(id) && id != s.root {
+    s.detach(id)
+    let pending: Vec<NodeId> = [id]
+    while (try pending.pop()) is .Ok(next) {
+        let .Some(key) = std.SlotMap.Key.from_raw<Entry>(next.word) else { continue }
+        if s.entries.remove(key) is .Some(entry) {
+            for child in entry.children { pending.push(child) }
+        }
+    }
+}
+
+/// Takes `id` out of its parent's children. The caller gives it a new parent or removes it.
+priv fn Scene.detach(mut s: Scene, id: NodeId) {
+    let .Some(parent) = s.parent(id) else { return }
+    let at = s.index(parent)
+    let entries = s.entries.values_mut()
+    entries[at].children.retain { child => child != id }
+}
+
+/// Moves `id`, with everything below it, in front of `parent`'s other children. Its own position
+/// doesn't change, so it can jump on screen. With its current parent, this brings it to the front.
+/// Fails, changing nothing, if `parent` is `id` or below it.
+pub fn Scene.move_to(mut s: Scene, id: NodeId, parent: NodeId) fails { Cycle } requires s.contains(id) && s.contains(parent) {
+    if s.is_within(parent, id) { fail Cycle {} }
+    s.detach(id)
+    let to = s.index(parent)
+    let entries = s.entries.values_mut()
+    entries[to].children.push(id)
+    let at = s.index(id)
+    let moved = s.entries.values_mut()
+    moved[at].parent = .Some(parent)
+}
+
+/// Whether `id` is `ancestor` or somewhere below it.
+pub fn Scene.is_within(s: Scene, id: NodeId, ancestor: NodeId) -> bool requires s.contains(id) {
+    let current = id
+    while current != ancestor {
+        let .Some(parent) = s.parent(current) else { return false }
+        current = parent
+    }
+    true
+}
+
+/// `.None` for the root.
+pub fn Scene.parent(s: Scene, id: NodeId) -> Option<NodeId> requires s.contains(id) {
+    s.entries.values_view()[s.index(id)].parent
+}
+
+/// Back to front.
+pub fn Scene.children(s: Scene, id: NodeId) -> [NodeId] requires s.contains(id) {
+    s.entries.values_view()[s.index(id)].children.view_of()
+}
+
+/// A copy of the node. Change the original with `update`.
+pub fn Scene.node(s: Scene, id: NodeId) -> Node requires s.contains(id) {
+    s.entries.values_view()[s.index(id)].node.clone()
+}
+
+/// Changes a node in place: `scene.update(id) { mut n => n.x += 1.0 }`.
+@inline
+pub fn Scene.update(mut s: Scene, id: NodeId, change: |mut Node| -> ()) requires s.contains(id) {
+    let at = s.index(id)
+    let entries = s.entries.values_mut()
+    change(mut entries[at].node)
+}
+
+/// From the node's own coordinates to the scene's.
+pub fn Scene.world_transform(s: Scene, id: NodeId) -> Transform requires s.contains(id) {
+    let t = s.node(id).transform()
+    let above = s.parent(id)
+    while above is .Some(parent) {
+        t = t.within(s.node(parent).transform())
+        above = s.parent(parent)
+    }
+    t
+}
+
+/// Adds every visible sprite to `list`, parents behind children and earlier children behind later
+/// ones.
+pub fn Scene.draw(s: Scene, mut list: DrawList) { draw_below(s, s.root, Transform {}, 1.0, mut list) }
+
+priv fn draw_below(s: Scene, id: NodeId, parent: Transform, parent_alpha: f32, mut list: DrawList) {
+    let entry = s.entries.values_view()[s.index(id)]
+    let alpha = parent_alpha * entry.node.alpha
+    if !entry.node.visible || alpha <= 0.0 { return }
+    let t = entry.node.transform().within(parent)
+    if entry.node.sprite is .Some(sprite) {
+        list.push(Sprite { tint: Color { a: sprite.tint.a * alpha, ..sprite.tint }, ..sprite }, t)
+    }
+    for child in entry.children { draw_below(s, child, t, alpha, mut list) }
+}

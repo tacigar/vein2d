@@ -1,0 +1,29 @@
+namespace vein2d
+
+priv const SPRITE: Sprite = Sprite { texture: TextureId { index: 0 }, width: 8.0, height: 8.0 }
+
+/// 10000 sprites in 100 rotated groups, redrawn into a warm list.
+pub fn bench_scene_draw_10k(mut b: std.perf.Bencher) -> u64 {
+    let s = Scene.new()
+    for _ in 0..100 {
+        let group = s.add(s.root(), Node { rotation: 0.5 })
+        for _ in 0..100 { let _ = s.add(group, Node { x: 1.0, rotation: 0.1, sprite: .Some(SPRITE) }) }
+    }
+    let list = DrawList.new()
+    while b.step() {
+        list.clear()
+        s.draw(mut list)
+    }
+    list.len()
+}
+
+/// Moves each of 10000 nodes through `Scene.update`.
+pub fn bench_scene_update_10k(mut b: std.perf.Bencher) -> u64 {
+    let s = Scene.new()
+    let ids: Vec<NodeId> = []
+    for _ in 0..10000 { ids.push(s.add(s.root(), Node {})) }
+    while b.step() {
+        for id in ids { s.update(id) { mut n => n.x += 1.0 } }
+    }
+    s.node(ids[0]).x.to_u64()
+}

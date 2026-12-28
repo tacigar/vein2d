@@ -1,0 +1,109 @@
+namespace vein2d
+
+priv fn close(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+/// A 2 by 2 sprite whose texture index tells it apart in a draw list.
+priv fn mark(index: u32) -> Option<Sprite> {
+    .Some(Sprite { texture: TextureId { index }, width: 2.0, height: 2.0 })
+}
+
+/// The texture index of each batch. Neighbouring marks differ in these tests, so each has its own.
+priv fn order(s: Scene) -> Vec<u32> {
+    let list = DrawList.new()
+    s.draw(mut list)
+    [b.texture.index for b in list.batches()]
+}
+
+test "children follow their parent's position, rotation and scale" {
+    let s = Scene.new()
+    let group = s.add(s.root(), Node { x: 100.0, y: 50.0, rotation: std.f32.HALF_PI, scale_x: 2.0, scale_y: 2.0 })
+    let child = s.add(group, Node { x: 10.0, sprite: mark(0) })
+    let t = s.world_transform(child)
+    assert close(t.x, 100.0) && close(t.y, 70.0)
+
+    let list = DrawList.new()
+    s.draw(mut list)
+    let d = list.instances()
+    // The sprite's width vector points down and is doubled.
+    assert list.len() == 1 && close(d[0], 0.0) && close(d[1], 4.0)
+
+    s.update(group) { mut n => n.x = 0.0 }
+    assert close(s.world_transform(child).x, 0.0)
+}
+
+test "alpha multiplies down the tree and invisible groups hide everything below" {
+    let s = Scene.new()
+    let group = s.add(s.root(), Node { alpha: 0.5 })
+    let child = s.add(group, Node { alpha: 0.5, sprite: mark(0) })
+    let list = DrawList.new()
+    s.draw(mut list)
+    assert close(list.instances()[13], 0.25)
+
+    s.update(group) { mut n => n.visible = false }
+    assert order(s).is_empty()
+    assert s.node(child).visible
+}
+
+test "parents draw behind children, and move_to brings a node to the front" {
+    let s = Scene.new()
+    let a = s.add(s.root(), Node { sprite: mark(0) })
+    let _ = s.add(s.root(), Node { sprite: mark(1) })
+    let _ = s.add(a, Node { sprite: mark(2) })
+    assert order(s) == [0, 2, 1]
+    s.move_to(a, s.root())?
+    assert order(s) == [1, 0, 2]
+}
+
+test "moving a node takes everything below it to the new parent" {
+    let s = Scene.new()
+    let left = s.add(s.root(), Node { x: 10.0 })
+    let right = s.add(s.root(), Node { x: 20.0 })
+    let arm = s.add(left, Node { x: 1.0 })
+    let hand = s.add(arm, Node { x: 1.0 })
+    s.move_to(arm, right)?
+    assert s.children(left).is_empty() && s.children(right) == [arm]
+    assert s.parent(arm) == .Some(right) && s.is_within(hand, right)
+    assert close(s.world_transform(hand).x, 22.0)
+}
+
+test "a node can't move inside itself" {
+    let s = Scene.new()
+    let arm = s.add(s.root(), Node {})
+    let hand = s.add(arm, Node {})
+    assert (try s.move_to(arm, hand)) is .Err(_)
+    assert (try s.move_to(arm, arm)) is .Err(_)
+    assert (try s.move_to(s.root(), hand)) is .Err(_)
+    assert s.parent(arm) == .Some(s.root()) && s.children(arm) == [hand]
+}
+
+test "removing a node removes everything below it, and its id never comes back" {
+    let s = Scene.new()
+    let keep = s.add(s.root(), Node { sprite: mark(0) })
+    let group = s.add(s.root(), Node {})
+    let child = s.add(group, Node {})
+    let grandchild = s.add(child, Node { sprite: mark(1) })
+    s.remove(group)
+    assert s.len() == 2 && s.contains(keep)
+    assert !s.contains(group) && !s.contains(child) && !s.contains(grandchild)
+    let reused = s.add(s.root(), Node { sprite: mark(2) })
+    assert reused != group && !s.contains(group)
+    assert order(s) == [0, 2]
+}
+
+@budget(max_heap_allocs: 0)
+priv fn redraw(s: Scene, mut list: DrawList) {
+    list.clear()
+    s.draw(mut list)
+}
+
+test "redrawing a scene doesn't allocate" {
+    let s = Scene.new()
+    for _ in 0..50 {
+        let group = s.add(s.root(), Node {})
+        let _ = s.add(group, Node { sprite: mark(0) })
+    }
+    let list = DrawList.new()
+    s.draw(mut list)
+    redraw(s, mut list)
+    assert list.len() == 50
+}
