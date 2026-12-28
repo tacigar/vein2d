@@ -67,6 +67,8 @@ pub struct PipelineOptions {
     blend: bool = false
     /// Reads one entry of the vertex buffer per instance instead of per vertex.
     per_instance: bool = false
+    /// Makes a triangle of every three vertices in a row, instead of every separate three.
+    strip: bool = false
 }
 
 @derive(Copy, Eq, Show)
@@ -136,7 +138,7 @@ pub extern service Sdl {
 
     priv fn raw_create_shader(d: Device, code: [u8], entry: std.ffi.CStr, format: u32, stage: u32, samplers: u32, uniform_buffers: u32) -> Option<Shader> = "bsdl_create_shader"
     priv fn raw_release_shader(d: Device, s: u64) = "SDL_ReleaseGPUShader"
-    priv fn raw_create_pipeline(d: Device, vertex: Shader, fragment: Shader, color_format: u32, stride: u32, per_instance: bool, blend: bool, attributes: [VertexAttribute]) -> Option<Pipeline> = "bsdl_create_pipeline"
+    priv fn raw_create_pipeline(d: Device, vertex: Shader, fragment: Shader, color_format: u32, stride: u32, per_instance: bool, blend: bool, strip: bool, attributes: [VertexAttribute]) -> Option<Pipeline> = "bsdl_create_pipeline"
     priv fn raw_release_pipeline(d: Device, p: u64) = "SDL_ReleaseGPUGraphicsPipeline"
     priv fn raw_create_buffer(d: Device, usage: u32, size: u32) -> Option<Buffer> = "bsdl_create_buffer"
     priv fn raw_upload_floats(d: Device, b: Buffer, data: [f32]) -> bool = "bsdl_upload_floats"
@@ -282,10 +284,10 @@ pub fn Device.release_shader(d: Device, move s: Shader) needs { Sdl } {
     Sdl.raw_release_shader(d, raw)
 }
 
-/// A triangle-list pipeline. `stride` is the size of one vertex in bytes. The
+/// A pipeline that draws triangles. `stride` is the size of one vertex in bytes. The
 /// shaders can be released as soon as this returns.
 pub fn Device.create_pipeline(d: Device, vertex: Shader, fragment: Shader, color_format: u32, stride: u32, attributes: [VertexAttribute], options: PipelineOptions) -> Pipeline needs { Sdl } fails { Error } {
-    created(Sdl.raw_create_pipeline(d, vertex, fragment, color_format, stride, options.per_instance, options.blend, attributes))?
+    created(Sdl.raw_create_pipeline(d, vertex, fragment, color_format, stride, options.per_instance, options.blend, options.strip, attributes))?
 }
 
 pub fn Device.release_pipeline(d: Device, move p: Pipeline) needs { Sdl } {

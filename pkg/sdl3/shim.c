@@ -77,7 +77,7 @@ SDL_GPUShader *bsdl_create_shader(SDL_GPUDevice *device, const uint8_t *code, si
 SDL_GPUGraphicsPipeline *bsdl_create_pipeline(SDL_GPUDevice *device, SDL_GPUShader *vertex,
                                               SDL_GPUShader *fragment, uint32_t color_format,
                                               uint32_t vertex_stride, bool per_instance,
-                                              bool blend,
+                                              bool blend, bool strip,
                                               const bsdl_vertex_attribute *attributes,
                                               size_t attribute_count) {
     if (attribute_count > BSDL_MAX_ATTRIBUTES) {
@@ -112,7 +112,8 @@ SDL_GPUGraphicsPipeline *bsdl_create_pipeline(SDL_GPUDevice *device, SDL_GPUShad
     SDL_GPUGraphicsPipelineCreateInfo info = {
         .vertex_shader = vertex,
         .fragment_shader = fragment,
-        .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+        .primitive_type =
+            strip ? SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP : SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
         .vertex_input_state =
             {
                 .vertex_buffer_descriptions = &buffer,

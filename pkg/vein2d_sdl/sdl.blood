@@ -2,8 +2,8 @@
 /// texture. The root provides `sdl3.Sdl` and calls `sdl3.init` before anything here.
 namespace vein2d.sdl
 
-// Each instance is one sprite or shape, laid out as `vein2d.INSTANCE_FLOATS` says; the six vertices of
-// its two triangles come from the vertex id. Textures hold premultiplied colors, so other colors are
+// Each instance is one sprite or shape, laid out as `vein2d.INSTANCE_FLOATS` says; its four corners
+// come from the vertex id. Textures hold premultiplied colors, so other colors are
 // premultiplied here to match.
 priv const SHADER: str = """
 #include <metal_stdlib>
@@ -30,8 +30,7 @@ static float4 premultiplied(float4 c) { return float4(c.rgb * c.a, c.a); }
 
 vertex Fragment vs(Instance in [[stage_in]], uint id [[vertex_id]],
                    constant float4 &view [[buffer(0)]]) {
-    const uint corners[6] = { 0, 1, 2, 2, 1, 3 };
-    float2 c = float2(corners[id] & 1, corners[id] >> 1);
+    float2 c = float2(id & 1, id >> 1);
     Fragment out;
     out.kind = int(in.kind);
     out.color = premultiplied(in.color);
@@ -98,7 +97,7 @@ priv fn create_pipeline(device: sdl3.Device, color_format: u32) -> sdl3.Pipeline
         sdl3.VertexAttribute { location: 3, format: sdl3.BYTE4_UNIT, offset: 40 },
         sdl3.VertexAttribute { location: 4, format: sdl3.FLOAT, offset: 44 },
     ]
-    device.create_pipeline(vs, fs, color_format, (vein2d.INSTANCE_FLOATS * 4).to_u32(), attributes, blend: true, per_instance: true)?
+    device.create_pipeline(vs, fs, color_format, (vein2d.INSTANCE_FLOATS * 4).to_u32(), attributes, blend: true, per_instance: true, strip: true)?
 }
 
 /// Takes over `device`, and closes it if this fails. `color_format` is the format of the targets
@@ -213,7 +212,7 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
         // Slots left over from the last batch keep its textures, which are still alive.
         for i in 0..batch.texture_count.to_u64() { slots[i] = bound[batch.first_texture.to_u64() + i] }
         pass.bind_textures(slots, r.sampler)
-        pass.draw_instances(6, batch.first, batch.count)
+        pass.draw_instances(4, batch.first, batch.count)
     }
     sdl3.RenderPass.end(move pass)
 }
