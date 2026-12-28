@@ -17,7 +17,7 @@ test "a line runs left to right and a space draws nothing" {
         assert line.glyphs.len() == 3
         assert line.glyphs[0].x < line.glyphs[1].x && line.glyphs[1].x < line.glyphs[2].x
         assert line.width > line.glyphs[2].x
-        assert font.box_of(line.glyphs[1]) == Box {}
+        assert font.box_of(line.glyphs[1], .{}) == Box {}
         assert font.shape("")?.glyphs.is_empty()
         let m = font.metrics()
         assert m.ascent > 20.0 && m.descent > 4.0
@@ -30,8 +30,8 @@ test "a letter is white, upright and inside its box" {
         let font = Font.system(64.0)?
         defer Font.close(move font)
         let glyph = font.shape("L")?.glyphs[0]
-        let area = font.box_of(glyph)
-        let pixels = font.draw(glyph, area)?
+        let area = font.box_of(glyph, .{})
+        let pixels = font.draw(glyph, area, .{})?
         assert any_pixel(pixels, { r, g, b, a => r == 255 && g == 255 && b == 255 && a == 255 })
         // The foot of an L is wider than its top.
         let row = area.width.to_u64() * 4
@@ -56,9 +56,9 @@ test "Japanese and emoji come from fallback fonts, and emoji keep their colors" 
         assert line.glyphs[0].font == 0 && line.glyphs[1].font != 0 && line.glyphs[2].font != 0
         assert line.glyphs[1].font != line.glyphs[2].font
         let kanji = line.glyphs[1]
-        assert any_pixel(font.draw(kanji, font.box_of(kanji))?, { _, _, _, a => a == 255 })
+        assert any_pixel(font.draw(kanji, font.box_of(kanji, .{}), .{})?, { _, _, _, a => a == 255 })
         let drop = line.glyphs[2]
-        assert any_pixel(font.draw(drop, font.box_of(drop))?, { r, g, _, a => a == 255 && r > 150 && g < 100 })
+        assert any_pixel(font.draw(drop, font.box_of(drop, .{}), .{})?, { r, g, _, a => a == 255 && r > 150 && g < 100 })
     }
 }
 
@@ -89,14 +89,32 @@ test "an outline grows a letter on every side, but not an emoji" {
         let font = Font.system(40.0)?
         defer Font.close(move font)
         let glyphs = font.shape("I🩸")?.glyphs
-        let plain = font.box_of(glyphs[0])
-        let grown = font.outline_box(glyphs[0], 3.0)
+        let plain = font.box_of(glyphs[0], .{})
+        let grown = font.box_of(glyphs[0], outline: 3.0)
         assert grown.left == plain.left - 3 && grown.top == plain.top + 3
         assert grown.width == plain.width + 6 && grown.height == plain.height + 6
         // Across the middle of the I: its stroke is 6 pixels wider.
-        let thin = solid(font.draw(glyphs[0], plain)?, plain)
-        let thick = solid(font.draw_outline(glyphs[0], grown, 3.0)?, grown)
+        let thin = solid(font.draw(glyphs[0], plain, .{})?, plain)
+        let thick = solid(font.draw(glyphs[0], grown, outline: 3.0)?, grown)
         assert thin > 0 && thick == thin + 6
-        assert font.outline_box(glyphs[1], 3.0) == Box {} && font.box_of(glyphs[1]).width > 0
+        assert font.box_of(glyphs[1], outline: 3.0) == Box {} && font.box_of(glyphs[1], .{}).width > 0
+    }
+}
+
+@target(os: "macos")
+test "scale enlarges the glyph around its origin" {
+    provide { CoreText } {
+        let font = Font.system(20.0)?
+        defer Font.close(move font)
+        let glyph = font.shape("H")?.glyphs[0]
+        let area = font.box_of(glyph, scale: 8.0)
+        let plain = font.box_of(glyph, .{})
+        // Both boxes have a pixel of slack on each side.
+        assert std.f32.abs(area.width.to_f32() - plain.width.to_f32() * 8.0) <= 32.0 && area.height > plain.height * 5
+        let pixels = font.draw(glyph, area, scale: 8.0)?
+        assert any_pixel(pixels, { _, _, _, a => a == 255 })
+        // The foot of the left stem touches the last row before the slack.
+        let last = (area.height - 2).to_u64() * area.width.to_u64() * 4
+        assert any_pixel(pixels[last..last + area.width.to_u64() * 4], { _, _, _, a => a > 0 })
     }
 }

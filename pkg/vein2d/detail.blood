@@ -1,0 +1,72 @@
+/// Sharper versions of glyphs for labels that are drawn enlarged. The list notices which glyphs
+/// need one while it is filled; the package that made the labels then supplies them, and the next
+/// frames use them. Until then the plain glyph is drawn larger. `vein2d.text` does its part in
+/// `Font.sharpen`.
+namespace vein2d
+
+/// A glyph drawn at `2^level` times its plain size.
+@derive(Copy, Eq, Hash, Show)
+pub struct GlyphSize {
+    /// `Label.font`.
+    font: u64
+    /// `Placed.glyph`.
+    glyph: u64
+    level: u32
+}
+
+/// The picture of a glyph at one size. The box is in the label's coordinates, relative to
+/// `Placed.pen_x` and `pen_y`.
+@derive(Copy, Eq, Show)
+pub struct Detail { texture: TextureId, uv: Rect, box: Rect }
+
+/// The level at which a label placed by `t` isn't enlarged any more, or 0 if it isn't now.
+@inline
+priv fn level_for(t: Transform, most: u32) -> u32 {
+    let area = std.num.max(t.a * t.a + t.b * t.b, t.c * t.c + t.d * t.d)
+    // A few percent too small doesn't show.
+    let level: u32 = 0
+    let covered: f32 = 1.1
+    while level < most && covered < area {
+        level += 1
+        covered *= 4.0
+    }
+    level
+}
+
+/// The best picture there is for the glyph, at `level` or below. Asks for `level` if it is missing.
+priv fn detail_for(mut l: DrawList, font: u64, glyph: u64, level: u32) -> Option<Detail> {
+    let size = GlyphSize { font, glyph, level }
+    match l.details.lookup(size) {
+        .Some(.Some(detail)) => return .Some(detail)
+        .Some(.None) => {}
+        .None => {
+            l.details.insert(size, .None)
+            l.wanted.push(size)
+        }
+    }
+    for i in 1..level {
+        if l.details.lookup(GlyphSize { level: level - i, ..size }) is .Some(.Some(detail)) { return .Some(detail) }
+    }
+    .None
+}
+
+/// The glyphs of `font` that were needed and missing since the last call. Answer each with
+/// `add_detail`, or with `ask_again` to have it reported once more if it is still needed.
+pub fn DrawList.take_wanted(mut l: DrawList, font: u64) -> Vec<GlyphSize> {
+    let mine = [w for w in l.wanted if w.font == font]
+    l.wanted.retain { w => w.font != font }
+    mine
+}
+
+/// Draws the glyph with `detail` from now on, wherever that size is needed.
+pub fn DrawList.add_detail(mut l: DrawList, size: GlyphSize, detail: Detail) { l.details.insert(size, .Some(detail)) }
+
+pub fn DrawList.ask_again(mut l: DrawList, size: GlyphSize) { let _ = l.details.remove(size) }
+
+/// Forgets every detail in `texture`. Call it before releasing the texture.
+pub fn DrawList.drop_details(mut l: DrawList, texture: TextureId) {
+    l.details.retain { _, detail => match detail {
+        .Some(d) => d.texture != texture
+        .None => true
+    } }
+}

@@ -34,6 +34,17 @@ pub struct Glyph {
 @repr(C) @derive(Copy, Eq, Show)
 pub struct Box { left: i32 = 0, top: i32 = 0, width: u32 = 0, height: u32 = 0 }
 
+/// Changes to how a glyph is drawn.
+@derive(Copy, Eq, Show)
+pub struct Look {
+    /// Grows the glyph by this many pixels on every side, with round corners, to draw it in another
+    /// color behind the plain one. Glyphs with colors of their own have no outline: their box is
+    /// empty.
+    outline: f32 = 0.0
+    /// Enlarges the glyph and its outline, without the changes of shape that a larger font has.
+    scale: f32 = 1.0
+}
+
 pub struct Line { glyphs: Vec<Glyph>, width: f32 }
 
 /// The C functions, for the wrappers below.
@@ -43,8 +54,8 @@ pub extern service CoreText {
     priv fn raw_close(f: u64) = "bct_close"
     priv fn raw_metrics(f: Font, mut out: Metrics) = "bct_metrics_of"
     priv fn raw_shape(f: Font, text: [u8], mut out: [Glyph], mut width: f32) -> i64 = "bct_shape"
-    priv fn raw_box(f: Font, font: u32, id: u32, outline: f32, mut out: Box) = "bct_box_of"
-    priv fn raw_draw(f: Font, font: u32, id: u32, outline: f32, area: Box, mut out: [u8]) -> bool = "bct_draw"
+    priv fn raw_box(f: Font, font: u32, id: u32, outline: f32, scale: f32, mut out: Box) = "bct_box_of"
+    priv fn raw_draw(f: Font, font: u32, id: u32, outline: f32, scale: f32, area: Box, mut out: [u8]) -> bool = "bct_draw"
 }
 
 /// The system's interface font.
@@ -91,23 +102,16 @@ pub fn Font.shape(f: Font, text: str) -> Line needs { CoreText } fails { Error }
     }
 }
 
-pub fn Font.box_of(f: Font, g: Glyph) -> Box needs { CoreText } { f.outline_box(g, 0.0) }
-
-/// `box_of` for `draw_outline`. Empty for glyphs with colors of their own, which have no outline.
-pub fn Font.outline_box(f: Font, g: Glyph, outline: f32) -> Box needs { CoreText } {
+pub fn Font.box_of(f: Font, g: Glyph, look: Look) -> Box needs { CoreText } {
     let out = Box {}
-    CoreText.raw_box(f, g.font, g.id, outline, mut out)
+    CoreText.raw_box(f, g.font, g.id, look.outline, look.scale, mut out)
     out
 }
 
 /// The glyph as premultiplied RGBA, top row first: white, or in its own colors for emoji. `area`
-/// comes from `box_of` and must not be empty.
-pub fn Font.draw(f: Font, g: Glyph, area: Box) -> Vec<u8> needs { CoreText } fails { Error } { f.draw_outline(g, area, 0.0)? }
-
-/// The glyph grown by `outline` pixels on every side, with round corners. Draw it in another color
-/// behind the plain glyph. `area` comes from `outline_box`.
-pub fn Font.draw_outline(f: Font, g: Glyph, area: Box, outline: f32) -> Vec<u8> needs { CoreText } fails { Error } {
+/// comes from `box_of` with the same `look`, and must not be empty.
+pub fn Font.draw(f: Font, g: Glyph, area: Box, look: Look) -> Vec<u8> needs { CoreText } fails { Error } {
     let out: Vec<u8> = Vec.filled(area.width.to_u64() * area.height.to_u64() * 4, 0)
-    if !CoreText.raw_draw(f, g.font, g.id, outline, area, mut out) { fail .Failed }
+    if !CoreText.raw_draw(f, g.font, g.id, look.outline, look.scale, area, mut out) { fail .Failed }
     out
 }

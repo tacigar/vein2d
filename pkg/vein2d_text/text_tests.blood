@@ -122,3 +122,66 @@ test "an outline surrounds the letters without changing the label's size" {
         assert font.cuts.len() == known + 2
     }
 }
+
+/// How many pixels are neither black nor white: the soft edges of enlarged letters.
+priv fn soft(pixels: [u8]) -> u64 {
+    let count: u64 = 0
+    for i in 0..pixels.len() / 4 { if pixels[i * 4] > 25 && pixels[i * 4] < 230 { count += 1 } }
+    count
+}
+
+@target(os: "macos")
+test "sharpen redraws enlarged letters, in place and with crisp edges" {
+    provide { sdl3.Sdl, coretext.CoreText } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = vein2d.sdl.Renderer.new(sdl3.Device.open(true)?, sdl3.RGBA8, .Linear)?
+        defer vein2d.sdl.Renderer.close(move r)
+        let font = Font.system(12.0, 1.0)?
+        defer Font.close(move font, mut r)
+        let label = font.label(mut r, "HI", .{})?
+        let list = vein2d.DrawList.new()
+        let large = vein2d.Transform.from_parts(4.0, 0.0, 0.0, 7.0, 7.0)
+        let black = vein2d.Color { r: 0.0, g: 0.0, b: 0.0 }
+        list.push_label(label, 1.0, large)
+        let blurred = r.draw_offscreen(SIZE, SIZE, black, list)?
+        font.sharpen(mut r, mut list)?
+        list.clear()
+        list.push_label(label, 1.0, large)
+        let sharp = r.draw_offscreen(SIZE, SIZE, black, list)?
+        assert soft(sharp) * 3 < soft(blurred)
+        // The letters cover the same place: few pixels turn from black to white or back.
+        let flipped: u64 = 0
+        for i in 0..sharp.len() / 4 { if std.num.max(sharp[i * 4], blurred[i * 4]) - std.num.min(sharp[i * 4], blurred[i * 4]) > 200 { flipped += 1 } }
+        assert flipped < 60 && brightest(sharp, 0, SIZE.to_u64()) == (255, 255, 255)
+        // Nothing new to draw.
+        let pages = font.details.len()
+        font.sharpen(mut r, mut list)?
+        assert pages == 1 && font.details.len() == 1
+    }
+}
+
+@target(os: "macos")
+test "pages of enlarged letters don't pile up while zooming through a long text" {
+    provide { sdl3.Sdl, coretext.CoreText } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = vein2d.sdl.Renderer.new(sdl3.Device.open(true)?, sdl3.RGBA8, .Linear)?
+        defer vein2d.sdl.Renderer.close(move r)
+        let font = Font.system(16.0, 1.0)?
+        defer Font.close(move font, mut r)
+        let list = vein2d.DrawList.new()
+        // A new character each frame, about 16 to a page at this size.
+        for i in 0..300u32 {
+            let text = std.text.from_scalar(0x4E00 + i)
+            let label = font.label(mut r, text, .{})?
+            list.clear()
+            list.push_label(label, 1.0, vein2d.Transform.from_parts(0.0, 0.0, 0.0, 16.0, 16.0))
+            font.sharpen(mut r, mut list)?
+            list.clear()
+            list.push_label(label, 1.0, vein2d.Transform.from_parts(0.0, 0.0, 0.0, 16.0, 16.0))
+            let _ = r.draw_offscreen(8, 8, vein2d.Color {}, list)?
+        }
+        assert font.details.len() == MAX_DETAIL_PAGES
+    }
+}

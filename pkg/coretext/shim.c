@@ -110,8 +110,9 @@ int64_t bct_shape(CFMutableArrayRef fonts, const uint8_t *text, size_t length, b
 }
 
 /* The caller checks nothing: an unknown font index or an invisible glyph gives an empty box, and so
- * does an outline around a glyph with its own colors. `outline` pixels are added on every side. */
-void bct_box_of(CFMutableArrayRef fonts, uint32_t font_at, uint32_t id, float outline,
+ * does an outline around a glyph with its own colors. `outline` pixels are added on every side
+ * before everything is enlarged by `scale`. */
+void bct_box_of(CFMutableArrayRef fonts, uint32_t font_at, uint32_t id, float outline, float scale,
                 bct_box *out) {
     *out = (bct_box){0};
     if ((CFIndex)font_at >= CFArrayGetCount(fonts)) return;
@@ -121,6 +122,7 @@ void bct_box_of(CFMutableArrayRef fonts, uint32_t font_at, uint32_t id, float ou
     CGRect r = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, &glyph, NULL, 1);
     if (CGRectIsNull(r) || r.size.width <= 0 || r.size.height <= 0) return;
     r = CGRectInset(r, -outline, -outline);
+    r = CGRectApplyAffineTransform(r, CGAffineTransformMakeScale(scale, scale));
     /* One pixel of slack for antialiasing. */
     double left = floor(r.origin.x) - 1, right = ceil(r.origin.x + r.size.width) + 1;
     double bottom = floor(r.origin.y) - 1, top = ceil(r.origin.y + r.size.height) + 1;
@@ -130,7 +132,7 @@ void bct_box_of(CFMutableArrayRef fonts, uint32_t font_at, uint32_t id, float ou
 /* Draws the glyph in white (or its own colors) as premultiplied RGBA, top row first. With an
  * outline, every edge moves out by that many pixels, with round corners. */
 bool bct_draw(CFMutableArrayRef fonts, uint32_t font_at, uint32_t id, float outline,
-              const bct_box *box, uint8_t *out, size_t size) {
+              float scale, const bct_box *box, uint8_t *out, size_t size) {
     if ((CFIndex)font_at >= CFArrayGetCount(fonts)) return false;
     if (size != (size_t)box->width * box->height * 4) return false;
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -148,7 +150,10 @@ bool bct_draw(CFMutableArrayRef fonts, uint32_t font_at, uint32_t id, float outl
         CGContextSetLineJoin(context, kCGLineJoinRound);
     }
     CGGlyph glyph = (CGGlyph)id;
-    CGPoint at = {-box->left, (double)box->height - box->top};
+    /* The same font enlarged, because a larger font would have other shapes and spacing. */
+    CGContextTranslateCTM(context, -box->left, (double)box->height - box->top);
+    CGContextScaleCTM(context, scale, scale);
+    CGPoint at = CGPointZero;
     CTFontDrawGlyphs(CFArrayGetValueAtIndex(fonts, font_at), &glyph, &at, 1, context);
     CGContextRelease(context);
     return true;

@@ -44,6 +44,8 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
 - Shapes, text and up to 16 textures share one draw call. Beyond 16, sprites that are drawn one after
   another should use the same few textures.
 - Move the world with a `Camera`, which changes one node.
+- To keep text sharp while zooming, call `Font.sharpen` after `Scene.draw`. It redraws only the
+  letters in sight, and spreads many of them over a few frames.
 
 ## Known gaps
 
@@ -57,7 +59,7 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
 - Shapes are rectangles, rounded rectangles, circles and lines. There are no ellipses, polygons,
   curves or gradients. Shapes can be blurred, for shadows and glows; pictures and text can't.
 - Text doesn't wrap by itself, and glyphs stay in memory until their font is closed.
-- Text is sharp at the size its font was opened with; scaling a node up blurs it.
-  Scaled down, it stays smooth to about a quarter of that size.
+- Enlarged text is sharp only if `Font.sharpen` runs every frame, and up to lines of about 512
+  pixels. Scaled down, text stays smooth to about a quarter of its size.
 - Frames packed side by side in one image can bleed into each other when they are drawn small with
   the `Linear` filter. Leave clear pixels between them.

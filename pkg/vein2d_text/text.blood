@@ -26,22 +26,40 @@ priv const GAP: u32 = 4
 @derive(Copy)
 priv struct Page { texture: vein2d.Texture, free: Shelves }
 
+/// Most pages of enlarged glyphs to keep, 4 MiB each, unless more are in use at once.
+priv const MAX_DETAIL_PAGES: u64 = 16
+
+/// Glyphs aren't enlarged beyond lines of about this many pixels.
+priv const MAX_LINE: f32 = 512.0
+
+/// How many pixels of enlarged glyphs to draw per frame, about a millisecond's worth, so that
+/// zooming stays smooth. Each glyph also counts as `GLYPH_COST` pixels, whatever its size.
+priv const DETAIL_PIXELS: u64 = 200000
+priv const GLYPH_COST: u64 = 1500
+
+/// A page of enlarged glyphs, and the last `Font.frame` that drew any of them.
+@derive(Copy)
+priv struct DetailPage { page: Page, used: u64 }
+
 /// A glyph's place in a page, and its offset from the pen position, in pixels.
 @derive(Copy)
 priv struct Cut { page: u64, x: u32, y: u32, area: coretext.Box }
 
 /// A font at one size, with the glyphs drawn so far. It works only with the renderer it was used
-/// with first. Glyphs stay until `close`.
+/// with first. Glyphs stay until `close`, except those that `sharpen` drew.
 pub linear struct Font {
     priv glyphs: coretext.Font
     /// Pixels per point.
     priv density: f32
     priv cuts: Map<u64, Cut>
     priv pages: Vec<Page>
+    priv details: Vec<DetailPage>
+    /// Counts the calls to `sharpen`.
+    priv frame: u64
 }
 
 priv fn wrap(move glyphs: coretext.Font, density: f32) -> Font {
-    Font { glyphs, density, cuts: Map.new(), pages: [] }
+    Font { glyphs, density, cuts: Map.new(), pages: [], details: [], frame: 0 }
 }
 
 /// The system's interface font. `size` is in points; `density` is `Window.pixel_density`, which
@@ -57,8 +75,9 @@ pub fn Font.from_data(bytes: [u8], size: f32, density: f32) -> Font needs { core
 
 /// Releases the font's textures too, so labels made from it can't be drawn any more.
 pub fn Font.close(move f: Font, mut r: vein2d.sdl.Renderer) needs { coretext.CoreText, sdl3.Sdl } {
-    let Font { glyphs, pages, .. } = move f
+    let Font { glyphs, pages, details, .. } = move f
     for page in pages { r.release_texture(page.texture.id) }
+    for detail in details { r.release_texture(detail.page.texture.id) }
     coretext.Font.close(move glyphs)
 }
 
@@ -100,6 +119,9 @@ pub fn Font.label(mut f: Font, mut r: vein2d.sdl.Renderer, text: str, style: Sty
                 let x = std.f32.round(start + glyph.x) + cut.area.left.to_f32()
                 let y = std.f32.round(baseline - glyph.y) - cut.area.top.to_f32()
                 parts.push(vein2d.Placed {
+                    glyph: glyph_key(glyph, reach)
+                    pen_x: (start + glyph.x) / f.density
+                    pen_y: (baseline - glyph.y) / f.density
                     sprite: vein2d.Sprite {
                         width: sprite.width / f.density
                         height: sprite.height / f.density
@@ -116,6 +138,11 @@ pub fn Font.label(mut f: Font, mut r: vein2d.sdl.Renderer, text: str, style: Sty
     }
     let label = vein2d.Label { parts, width: width / f.density, height: lines.len().to_f32() * line_height / f.density }
     label.margin = overhang(label)
+    if !f.pages.is_empty() {
+        // The first page stays as long as the font, and no other font has it.
+        label.font = f.pages[0].texture.id.raw
+        while label.max_level < 10 && line_height * std.f32.exp2((label.max_level + 1).to_f32()) <= MAX_LINE { label.max_level += 1 }
+    }
     label
 }
 
@@ -130,16 +157,97 @@ priv fn overhang(label: vein2d.Label) -> f32 {
     most
 }
 
+/// Names a glyph grown by `outline` pixels: never 0. CoreText numbers glyphs with 16 bits, and
+/// outlines are told apart to an eighth of a pixel.
+priv fn glyph_key(glyph: coretext.Glyph, outline: f32) -> u64 {
+    let step = std.num.min((outline * OUTLINE_STEPS + 0.5).to_u64(), 0x7FFF)
+    (1 << 63) | (step << 48) | (glyph.font.to_u64() << 16) | glyph.id.to_u64()
+}
+
+priv const OUTLINE_STEPS: f32 = 8.0
+
+priv fn glyph_of(key: u64) -> (coretext.Glyph, f32) {
+    let glyph = coretext.Glyph { font: ((key >> 16) & 0xFFFFFFFF).to_u32(), id: (key & 0xFFFF).to_u32() }
+    (glyph, ((key >> 48) & 0x7FFF).to_f32() / OUTLINE_STEPS)
+}
+
+/// Keeps labels sharp when their nodes are scaled up. Call it every frame between `Scene.draw` and
+/// `Window.draw`, always with the same `list`. It draws the glyphs that the list was missing, for the
+/// frames after this one, and lets go of old ones that are out of sight. A frame that needs many new
+/// glyphs gets them over the next few.
+pub fn Font.sharpen(mut f: Font, mut r: vein2d.sdl.Renderer, mut list: vein2d.DrawList) needs { coretext.CoreText, sdl3.Sdl } fails { sdl3.Error, coretext.Error } {
+    if f.pages.is_empty() { return }
+    f.frame += 1
+    let frame = f.frame
+    for id in list.textures() {
+        for d in mut f.details { if d.page.texture.id == id { d.used = frame } }
+    }
+    let drawn: u64 = 0
+    for size in list.take_wanted(f.pages[0].texture.id.raw) {
+        if drawn >= DETAIL_PIXELS {
+            list.ask_again(size)
+            continue
+        }
+        let (glyph, outline) = glyph_of(size.glyph)
+        let scale = std.f32.exp2(size.level.to_f32())
+        let look = coretext.Look { outline, scale }
+        let area = f.glyphs.box_of(glyph, look)
+        if area.width == 0 || area.height == 0 { continue }
+        let pixels = f.glyphs.draw(glyph, area, look)?
+        let (texture, x, y) = f.reserve_detail(mut r, area.width, area.height)?
+        r.update_premultiplied(texture.id, x, y, area.width, area.height, pixels)?
+        drawn += area.width.to_u64() * area.height.to_u64() + GLYPH_COST
+        let (width, height) = (area.width.to_f32(), area.height.to_f32())
+        let to_points = 1.0 / (scale * f.density)
+        list.add_detail(size, vein2d.Detail {
+            texture: texture.id
+            uv: texture.part(vein2d.Rect { x: x.to_f32(), y: y.to_f32(), w: width, h: height }).uv
+            box: vein2d.Rect { x: area.left.to_f32() * to_points, y: -area.top.to_f32() * to_points, w: width * to_points, h: height * to_points }
+        })
+    }
+    while f.details.len() > MAX_DETAIL_PAGES {
+        let oldest: u64 = 0
+        for i in 1..f.details.len() { if f.details[i].used < f.details[oldest].used { oldest = i } }
+        if f.details[oldest].used == frame { break }
+        let texture = f.details[oldest].page.texture.id
+        list.drop_details(texture)
+        r.release_texture(texture)
+        let last = f.details.len() - 1
+        f.details[oldest] = f.details[last]
+        f.details.truncate(last)
+    }
+}
+
+/// Room for an enlarged glyph. These pages have no mipmaps, because a glyph is drawn at half of its
+/// pixels or more, so a single clear pixel keeps neighbours apart.
+priv fn Font.reserve_detail(mut f: Font, mut r: vein2d.sdl.Renderer, width: u32, height: u32) -> (vein2d.Texture, u32, u32) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let last = f.details.len()
+    if last > 0 && place(mut f.details[last - 1].page.free, width + 1, height + 1) is .Some((x, y)) {
+        f.details[last - 1].used = f.frame
+        return (f.details[last - 1].page.texture, x, y)
+    }
+    let page = add_page(mut r, width + 1, height + 1, 1)?
+    f.details.push(DetailPage { page, used: f.frame })
+    (page.texture, 0, 0)
+}
+
+/// A blank page with a `width` by `height` box taken at its top left.
+priv fn add_page(mut r: vein2d.sdl.Renderer, width: u32, height: u32, levels: u32) -> Page needs { sdl3.Sdl } fails { sdl3.Error } {
+    let size = std.num.max(PAGE_SIZE, std.num.max(width, height))
+    let texture = r.add_blank(size, size, .{ levels })?
+    let free = empty_shelves(size)
+    let _ = place(mut free, width, height)
+    Page { texture, free }
+}
+
 /// Finds the glyph, grown by `outline` pixels, in the pages, drawing it first if it is new. `.None` for glyphs that show
 /// nothing.
 priv fn Font.cut(mut f: Font, mut r: vein2d.sdl.Renderer, glyph: coretext.Glyph, outline: f32) -> Option<Cut> needs { coretext.CoreText, sdl3.Sdl } fails { sdl3.Error, coretext.Error } {
-    // CoreText numbers glyphs with 16 bits. Outlines are told apart to an eighth of a pixel.
-    let step = std.num.min((outline * 8.0 + 0.5).to_u64(), 65535)
-    let key = (step << 48) | (glyph.font.to_u64() << 16) | glyph.id.to_u64()
+    let key = glyph_key(glyph, outline)
     if f.cuts.lookup(key) is .Some(known) { return .Some(known) }
-    let area = f.glyphs.outline_box(glyph, outline)
+    let area = f.glyphs.box_of(glyph, .{ outline })
     if area.width == 0 || area.height == 0 { return .None }
-    let pixels = f.glyphs.draw_outline(glyph, area, outline)?
+    let pixels = f.glyphs.draw(glyph, area, .{ outline })?
     let (page, x, y) = f.reserve(mut r, area.width, area.height)?
     r.update_premultiplied(f.pages[page].texture.id, x, y, area.width, area.height, pixels)?
     let cut = Cut { page, x, y, area }
@@ -152,11 +260,6 @@ priv fn Font.reserve(mut f: Font, mut r: vein2d.sdl.Renderer, width: u32, height
     let (box_width, box_height) = (width + GAP, height + GAP)
     let last = f.pages.len()
     if last > 0 && place(mut f.pages[last - 1].free, box_width, box_height) is .Some((x, y)) { return (last - 1, x, y) }
-    let size = std.num.max(PAGE_SIZE, std.num.max(box_width, box_height))
-    let blank: Vec<u8> = Vec.filled(size.to_u64() * size.to_u64() * 4, 0)
-    let texture = r.add_premultiplied(size, size, blank, levels: PAGE_LEVELS)?
-    let free = empty_shelves(size)
-    let _ = place(mut free, box_width, box_height)
-    f.pages.push(Page { texture, free })
+    f.pages.push(add_page(mut r, box_width, box_height, PAGE_LEVELS)?)
     (last, 0, 0)
 }

@@ -13,7 +13,7 @@ priv fn median(mut times: Vec<u64>) -> u64 {
 
 /// Prints median times: "list" turns the scene into instances, "record" hands them to SDL, and "GPU"
 /// is the wait until they are drawn. Draws the scene `frames` times with the camera at `scale`, sliding a little each frame.
-priv fn measure(name: str, scale: f32, frames: u64, mut scene: vein2d.Scene, world: vein2d.NodeId, mut r: vein2d.sdl.Renderer) needs { sdl3.Sdl, std.sys.Host } fails { sdl3.Error } requires scene.contains(world) {
+priv fn measure(name: str, scale: f32, frames: u64, mut scene: vein2d.Scene, world: vein2d.NodeId, mut font: vein2d.text.Font, mut r: vein2d.sdl.Renderer) needs { sdl3.Sdl, coretext.CoreText, std.sys.Host } fails { sdl3.Error, coretext.Error } requires scene.contains(world) {
     let target = r.device().create_target_texture(WIDTH, HEIGHT)?
     defer r.device().release_texture(move target)
     let (width, height) = (WIDTH.to_f32(), HEIGHT.to_f32())
@@ -34,6 +34,7 @@ priv fn measure(name: str, scale: f32, frames: u64, mut scene: vein2d.Scene, wor
         }
         list.clear()
         scene.draw(mut list)
+        font.sharpen(mut r, mut list)?
         let listed = sdl3.ticks_ns()
         let commands = r.device().commands()?
         let drawn = try r.draw(commands, target.target(), width, height, vein2d.Color { r: 0.1, g: 0.1, b: 0.12 }, list)
@@ -61,8 +62,9 @@ priv fn benchmark(frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Host
         let world = scene.add(scene.root(), vein2d.Node {})
         add_cards(mut scene, world, SIDE, effects, icons, mut font, mut r)?
         std.sys.Stdio.eprintln("${scene.len()} nodes, ${if effects { "with" } else { "without" }} shadows and outlined text")
-        measure("  everything visible", 0.08, frames, mut scene, world, mut r)?
-        measure("  a few cards visible", 1.0, frames, mut scene, world, mut r)?
+        measure("  everything visible", 0.08, frames, mut scene, world, mut font, mut r)?
+        measure("  a few cards visible", 1.0, frames, mut scene, world, mut font, mut r)?
+        measure("  close up", 4.0, frames, mut scene, world, mut font, mut r)?
     }
 }
 
@@ -118,6 +120,7 @@ priv fn explore(max_frames: u64, zoom: u64) needs { sdl3.Sdl, coretext.CoreText 
         list.clear()
         list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w, h }))
         scene.draw(mut list)
+        font.sharpen(mut window.renderer, mut list)?
         let _ = window.draw(vein2d.Color { r: 0.3, g: 0.32, b: 0.38 }, list)?
         frames += 1
     }

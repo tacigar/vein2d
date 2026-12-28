@@ -109,8 +109,18 @@ priv fn covers(x: f32, y: f32, width: f32, height: f32, anchor_x: f32, anchor_y:
 
 /// A sprite at a fixed place in a `Label`: `x` and `y` are where its anchor goes, from the label's
 /// top left.
-@derive(Copy, Eq, Show)
-pub struct Placed { sprite: Sprite, x: f32, y: f32 }
+@derive(Eq, Show)
+pub struct Placed {
+    sprite: Sprite
+    x: f32
+    y: f32
+    /// Names the glyph within `Label.font`, so that the list can ask for a sharper one when it is
+    /// drawn enlarged. 0 if there is none.
+    glyph: u64 = 0
+    /// Where the glyph's origin goes, from the label's top left, without rounding to pixels.
+    pen_x: f32 = 0.0
+    pen_y: f32 = 0.0
+}
 
 /// Many sprites that belong together, such as the letters of a text. `vein2d.text` makes them.
 @derive(Eq, Show)
@@ -121,6 +131,10 @@ pub struct Label {
     /// How far any part reaches outside the box. The label is left out when the box and this
     /// margin are out of bounds.
     margin: f32 = 0.0
+    /// Tells this label's font from others in `GlyphSize`.
+    font: u64 = 0
+    /// The largest `GlyphSize.level` to ask for. 0 for labels that are only ever stretched.
+    max_level: u32 = 0
     /// The point of the label that lands on the node's origin, as a fraction of its size.
     anchor_x: f32 = 0.0
     anchor_y: f32 = 0.0
@@ -193,14 +207,17 @@ pub struct DrawList {
     priv batches: Vec<Batch>
     priv textures: Vec<TextureId>
     priv bounds: Option<Rect>
+    /// `.None` for a glyph that was asked for and hasn't come yet.
+    priv details: Map<GlyphSize, Option<Detail>>
+    priv wanted: Vec<GlyphSize>
     /// The last color and what `packed` made of it: neighbours mostly share one.
     priv color: Color
     priv color_bits: f32
 }
 
-pub fn DrawList.new() -> DrawList { DrawList { data: [], used: 0, batches: [], textures: [], bounds: .None, color: Color {}, color_bits: packed(Color {}) } }
+pub fn DrawList.new() -> DrawList { DrawList { data: [], used: 0, batches: [], textures: [], bounds: .None, details: Map.new(), wanted: [], color: Color {}, color_bits: packed(Color {}) } }
 
-/// Empties the list and keeps its memory and its bounds.
+/// Empties the list and keeps its memory, its bounds and the details of glyphs.
 pub fn DrawList.clear(mut l: DrawList) {
     l.used = 0
     l.batches.clear()
@@ -263,12 +280,18 @@ pub fn DrawList.push_label(mut l: DrawList, label: Label, alpha: f32, t: Transfo
     let m = label.margin
     let whole = seen(l, left - m, top - m, label.width + m * 2.0, label.height + m * 2.0, t)
     if whole is .None { return }
+    let level = level_for(t, label.max_level)
     for part in label.parts {
         let s = part.sprite
         let x = left + part.x
         let y = top + part.y
         // Only a label that crosses the bounds needs a look at each part.
         if whole is .Part && seen(l, x - s.width * s.anchor_x, y - s.height * s.anchor_y, s.width, s.height, t) is .None { continue }
+        if level > 0 && part.glyph != 0 && detail_for(mut l, label.font, part.glyph, level) is .Some(d) {
+            let sharp = Sprite { texture: d.texture, width: d.box.w, height: d.box.h, anchor_x: 0.0, anchor_y: 0.0, uv: d.uv, tint: s.tint }
+            l.push_seen(sharp, left + part.pen_x + d.box.x, top + part.pen_y + d.box.y, alpha, t)
+            continue
+        }
         l.push_seen(s, x, y, alpha, t)
     }
 }

@@ -147,3 +147,37 @@ test "a circle covers its middle but not the corners of its box" {
     assert !c.covers(1.0, 1.0) && !c.covers(19.0, 19.0) && !c.covers(21.0, 10.0)
     assert Shape { width: 20.0, height: 20.0 }.covers(9.0, 9.0)
 }
+
+test "an enlarged label asks once for each glyph, and uses the answer from then on" {
+    let l = DrawList.new()
+    let part = Placed { sprite: sprite(A), x: 0.0, y: 0.0, glyph: 7, pen_x: 2.0, pen_y: 12.0 }
+    let label = Label { parts: [part.clone(), part], width: 20.0, height: 20.0, font: 5, max_level: 3 }
+    l.push_label(label, 1.0, Transform {})
+    assert l.take_wanted(5).is_empty()
+
+    let twice = Transform.from_parts(100.0, 0.0, 0.3, 3.0, 3.0)
+    l.push_label(label, 1.0, twice)
+    l.push_label(Label { font: 6, ..label.clone() }, 1.0, twice)
+    let size = GlyphSize { font: 5, glyph: 7, level: 2 }
+    assert l.take_wanted(5) == [size]
+    l.push_label(label, 1.0, twice)
+    assert l.take_wanted(5).is_empty() && l.take_wanted(6).len() == 1
+    assert l.textures() == [A]
+
+    // The box is relative to the pen.
+    l.add_detail(size, Detail { texture: B, uv: Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.5 }, box: Rect { x: 1.0, y: -10.0, w: 8.0, h: 9.0 } })
+    l.clear()
+    l.push_label(label, 1.0, Transform.from_parts(100.0, 0.0, 0.0, 3.0, 3.0))
+    let d = l.instances()
+    assert l.textures() == [B] && l.len() == 2
+    assert near(d[0], 24.0) && near(d[3], 27.0) && near(d[4], 109.0) && near(d[5], 6.0)
+
+    // Larger still: the next size is missing, so this one stands in. No size is above the most.
+    l.push_label(label, 1.0, Transform.from_parts(0.0, 0.0, 0.0, 99.0, 99.0))
+    assert l.take_wanted(5) == [GlyphSize { level: 3, ..size }] && l.textures() == [B]
+
+    l.drop_details(B)
+    l.clear()
+    l.push_label(label, 1.0, twice)
+    assert l.textures() == [A] && l.take_wanted(5) == [size]
+}
