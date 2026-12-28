@@ -37,6 +37,9 @@ pub struct Node {
     sprite: Option<Sprite> = .None
     /// Drawn over the sprite and behind the children.
     label: Option<Label> = .None
+    /// Many small circles, drawn over the label and behind the children. They cost far less than nodes
+    /// of their own. `Scene.hit` doesn't find them. `Particles.show` fills them in.
+    dots: Vec<Dot> = []
     /// A box, in this node's coordinates, that holds everything this node and those below it show.
     /// `Scene.draw` and `Scene.hit` then skip them all at once when the box is out of the way, which
     /// pays off for groups in a large world. Anything outside the box may vanish.
@@ -271,6 +274,7 @@ priv fn draw_node(s: Scene, entry: Entry, t: Transform, alpha: f32, mut list: Dr
     if entry.node.curve is .Some(curve) { list.push_curve(Curve { color: curve.color.faded(alpha), ..curve }, t) }
     if entry.node.sprite is .Some(sprite) { list.push(faded(sprite, alpha), t) }
     if entry.node.label is .Some(label) { list.push_label(label, alpha, t) }
+    if !entry.node.dots.is_empty() { list.push_dots(entry.node.dots, alpha, t) }
     if entry.children.is_empty() { return }
     if entry.node.clip is .Some(clip) && !list.push_clip(clip, t) { return }
     for child in entry.children { draw_below(s, child, t, alpha, mut list) }

@@ -1,0 +1,85 @@
+namespace vein2d
+
+test "dots are drawn like circles, and only those in bounds" {
+    let shape = DrawList.new()
+    shape.push_shape(Shape.circle(5.0, Color { r: 0.5 }), Transform.at(20.0, 30.0))
+    let list = DrawList.new()
+    list.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }))
+    let dot = Dot { x: 10.0, y: 30.0, radius: 5.0, color: Color { r: 0.5 } }
+    let there = Transform.at(10.0, 0.0)
+    list.push_dots([dot], 1.0, there)
+    // By their bits, because those of a color may not be a number.
+    for i in 0..INSTANCE_FLOATS { assert std.f32.to_bits(list.instances()[i]) == std.f32.to_bits(shape.instances()[i]) }
+    // Too far left, faded away, of no size, and just touching the edge.
+    list.push_dots([Dot { x: -20.0, ..dot }, Dot { color: Color { a: 0.0 }, ..dot }, Dot { radius: 0.0, ..dot }, Dot { x: -13.0, ..dot }], 1.0, there)
+    assert list.len() == 2 && list.batches().len() == 1
+    list.push_dots([dot], 0.0, there)
+    assert list.len() == 2
+}
+
+test "a clip cuts dots" {
+    let list = DrawList.new()
+    let dot = Dot { x: 10.0, y: 10.0, radius: 3.0, color: Color {} }
+    assert list.push_clip(Clip { rect: Rect { x: 0.0, y: 0.0, w: 20.0, h: 20.0 } }, Transform {})
+    list.push_dots([dot, Dot { x: 20.0, ..dot }, Dot { x: 60.0, ..dot }], 1.0, Transform {})
+    list.pop_clip()
+    assert list.len() == 2
+    // The one in the middle needs no cutting, the one on the edge does.
+    assert std.f32.to_bits(list.instances()[11]) >> 8 == 0 && std.f32.to_bits(list.instances()[23]) >> 8 == 1
+}
+
+/// Where one particle is after a second in steps of `seconds`.
+priv fn fly(drag: f32, seconds: f32) -> Dot {
+    let p = Particles.new(Look { pull_y: 100.0, drag })
+    p.emit(1, .{ spread: 0.0, min_speed: 200.0, max_speed: 200.0, min_seconds: 2.0, max_seconds: 2.0 })
+    let elapsed: f32 = 0.0
+    while elapsed < 0.9999 {
+        p.step(seconds)
+        elapsed += seconds
+    }
+    let n = Node {}
+    p.show(mut n)
+    n.dots[0]
+}
+
+test "particles fly alike at any frame rate" {
+    let free = fly(0.0, 0.125)
+    assert std.f32.abs(free.x - 200.0) < 0.01 && std.f32.abs(free.y - 50.0) < 0.01 && std.f32.abs(free.radius - 1.5) < 0.01
+    for drag in [0.0f32, 3.0] {
+        let (slow, fast) = (fly(drag, 0.125), fly(drag, 0.0078125))
+        assert std.f32.abs(slow.x - fast.x) < 0.05 && std.f32.abs(slow.y - fast.y) < 0.05
+    }
+    assert fly(3.0, 0.125).x < 70.0
+}
+
+test "particles stay within their limits, die in time and keep their order" {
+    let p = Particles.new(Look { fade_in: 0.5 })
+    p.emit(500, .{ x: 100.0, width: 20.0, min_seconds: 0.5, max_seconds: 1.0, vary: 0.5 })
+    p.step(0.25)
+    let n = Node {}
+    p.show(mut n)
+    assert n.dots.len() == 500
+    let before: Vec<f32> = []
+    for d in n.dots {
+        assert d.x >= 90.0 && d.x <= 110.0 && d.y == 0.0 && d.radius > 0.7 && d.radius < 3.5
+        before.push(d.x)
+    }
+    p.step(0.5)
+    p.show(mut n)
+    assert p.len() > 150 && p.len() < 350 && n.dots.len() == p.len()
+    let at: u64 = 0
+    for d in n.dots {
+        while before[at] != d.x { at += 1 }
+        at += 1
+    }
+    p.step(0.3)
+    assert p.is_empty()
+}
+
+test "pouring gives the same number at any frame rate" {
+    for frames in [10u64, 1000] {
+        let p = Particles.new(Look {})
+        for _ in 0..frames { p.pour(250.0, 2.0 / frames.to_f32(), .{}) }
+        assert p.len() >= 499 && p.len() <= 500
+    }
+}

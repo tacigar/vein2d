@@ -1,0 +1,13 @@
+/// Many small circles at once.
+namespace vein2d
+
+/// A circle.
+@derive(Copy, Eq, Show)
+pub struct Dot {
+    x: f32
+    y: f32
+    radius: f32
+    /// From 0, a sharp edge, to 1, for a glow that thins out from the middle on.
+    softness: f32 = 0.0
+    color: Color
+}

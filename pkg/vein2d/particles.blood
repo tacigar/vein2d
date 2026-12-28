@@ -1,0 +1,148 @@
+/// Sparks, dust, smoke and the like: many short-lived dots that fly on their own.
+namespace vein2d
+
+/// What all particles of one `Particles` have in common.
+@derive(Copy, Eq, Show)
+pub struct Look {
+    /// The radius at the start and at the end of a particle's life. It changes evenly.
+    radius: f32 = 3.0
+    end_radius: f32 = 0.0
+    color: Color = Color {}
+    end_color: Color = Color { a: 0.0 }
+    /// As `Dot.softness`.
+    softness: f32 = 0.0
+    /// The share of its life in which a particle fades in.
+    fade_in: f32 = 0.0
+    /// What the speed gains every second, such as `pull_y: 400.0` for sparks that fall.
+    pull_x: f32 = 0.0
+    pull_y: f32 = 0.0
+    /// How strongly the air slows a particle down: after `1.0 / drag` seconds about a third of the
+    /// speed is left.
+    drag: f32 = 0.0
+}
+
+/// How new particles set out. Each picks its values at random between the limits.
+@derive(Copy, Eq, Show)
+pub struct Burst {
+    /// The middle of the box they start in, and its size.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    width: f32 = 0.0
+    height: f32 = 0.0
+    /// The middle of the directions, in radians clockwise from the right, and how wide they fan out.
+    /// At first, all around.
+    angle: f32 = 0.0
+    spread: f32 = 6.2831855
+    /// Points per second.
+    min_speed: f32 = 0.0
+    max_speed: f32 = 0.0
+    /// How long they live.
+    min_seconds: f32 = 0.5
+    max_seconds: f32 = 1.0
+    /// The sizes vary by this share: 0.5 is for half to one and a half times the radius.
+    vary: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct Particle { x: f32, y: f32, speed_x: f32, speed_y: f32, size: f32, age: f32, life: f32 }
+
+/// A cloud of particles. Give it a node of its own and call `step` and `show` every frame. The same
+/// calls always give the same picture.
+pub struct Particles {
+    look: Look
+    priv live: Vec<Particle>
+    /// Particles that `pour` still owes, less than one.
+    priv owed: f32
+    priv random: u64
+}
+
+pub fn Particles.new(look: Look) -> Particles { Particles { look, live: [], owed: 0.0, random: 0x9e3779b97f4a7c15 } }
+
+pub fn Particles.len(p: Particles) -> u64 { p.live.len() }
+
+pub fn Particles.is_empty(p: Particles) -> bool { p.live.is_empty() }
+
+/// Removes all particles.
+pub fn Particles.clear(mut p: Particles) { p.live.clear() }
+
+/// From `low` up to `high`.
+@inline
+priv fn Particles.between(mut p: Particles, low: f32, high: f32) -> f32 {
+    let r = p.random
+    r = r ^ (r << 13)
+    r = r ^ (r >> 7)
+    r = r ^ (r << 17)
+    p.random = r
+    low + (high - low) * (r >> 40).to_f32() / 16777216.0
+}
+
+/// Adds `count` particles at once.
+pub fn Particles.emit(mut p: Particles, count: u64, b: Burst) {
+    for _ in 0..count {
+        let x = b.x + b.width * p.between(-0.5, 0.5)
+        let y = b.y + b.height * p.between(-0.5, 0.5)
+        let angle = b.angle + b.spread * p.between(-0.5, 0.5)
+        let speed = p.between(b.min_speed, b.max_speed)
+        let life = p.between(b.min_seconds, b.max_seconds)
+        let size = 1.0 + b.vary * p.between(-1.0, 1.0)
+        if life > 0.0 { p.live.push(Particle { x, y, speed_x: std.f32.cos(angle) * speed, speed_y: std.f32.sin(angle) * speed, size, age: 0.0, life }) }
+    }
+}
+
+/// Adds particles steadily, `per_second` of them. Call it every frame with the time since the last.
+pub fn Particles.pour(mut p: Particles, per_second: f32, seconds: f32, b: Burst) {
+    p.owed += std.num.max(per_second * seconds, 0.0)
+    let count = p.owed.to_u64()
+    p.owed -= count.to_f32()
+    p.emit(count, b)
+}
+
+/// Lets time pass. Where a particle gets to doesn't depend on the frame rate.
+pub fn Particles.step(mut p: Particles, seconds: f32) {
+    if seconds <= 0.0 { return }
+    let look = p.look
+    let kept = std.f32.exp(-look.drag * seconds)
+    // The distance and the gain in speed and distance, for a speed and a pull of 1.
+    let glide = if look.drag > 0.0 { (1.0 - kept) / look.drag } else { seconds }
+    let fall = if look.drag > 0.0 { (seconds - glide) / look.drag } else { seconds * seconds / 2.0 }
+    let (gain_x, gain_y) = (look.pull_x * glide, look.pull_y * glide)
+    let (fall_x, fall_y) = (look.pull_x * fall, look.pull_y * fall)
+    // Closes the gaps in order, because a particle that changed places would jump in front of others.
+    let left: u64 = 0
+    for i in 0..p.live.len() {
+        let q = p.live[i]
+        q.age += seconds
+        if q.age >= q.life { continue }
+        q.x += q.speed_x * glide + fall_x
+        q.y += q.speed_y * glide + fall_y
+        q.speed_x = q.speed_x * kept + gain_x
+        q.speed_y = q.speed_y * kept + gain_y
+        p.live[left] = q
+        left += 1
+    }
+    p.live.truncate(left)
+}
+
+/// Makes `node` show the particles, in its own coordinates.
+pub fn Particles.show(p: Particles, mut node: Node) {
+    let look = p.look
+    let (from, to) = (look.color, look.end_color)
+    node.dots.clear()
+    node.dots.reserve(p.live.len())
+    for q in p.live {
+        let done = q.age / q.life
+        let shown = if done < look.fade_in { done / look.fade_in } else { 1.0 }
+        node.dots.push(Dot {
+            x: q.x
+            y: q.y
+            radius: (look.radius + (look.end_radius - look.radius) * done) * q.size
+            softness: look.softness
+            color: Color {
+                r: from.r + (to.r - from.r) * done
+                g: from.g + (to.g - from.g) * done
+                b: from.b + (to.b - from.b) * done
+                a: (from.a + (to.a - from.a) * done) * shown
+            }
+        })
+    }
+}

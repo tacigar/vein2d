@@ -523,3 +523,40 @@ pub fn DrawList.batches(l: DrawList) -> [Batch] { if l.current == 0 { l.batches.
 
 /// The textures of every batch, one batch after another.
 pub fn DrawList.textures(l: DrawList) -> [TextureId] { if l.current == 0 { l.textures.view_of() } else { l.pages[0].textures() } }
+
+/// Draws the dots in their order, on top of everything already in the list. Their colors are faded by
+/// `alpha`.
+pub fn DrawList.push_dots(mut l: DrawList, dots: [Dot], alpha: f32, t: Transform) {
+    // How far a dot of radius 1 reaches along each axis of the list.
+    let reach_x = std.f32.abs(t.a) + std.f32.abs(t.c)
+    let reach_y = std.f32.abs(t.b) + std.f32.abs(t.d)
+    let clips = l.active_clips.len() > l.first_active
+    let (left, top, right, bottom) = match l.bounds {
+        .Some(b) => (b.x, b.y, b.x + b.w, b.y + b.h)
+        .None => (-std.f32.INFINITY, -std.f32.INFINITY, std.f32.INFINITY, std.f32.INFINITY)
+    }
+    l.clip = 0
+    for d in dots {
+        let a = d.color.a * alpha
+        if a <= 0.0 || d.radius <= 0.0 { continue }
+        let (x, y) = t.apply(d.x, d.y)
+        // A blur reaches as far out as in, so a soft dot has a smaller shape inside.
+        let blur = d.radius * d.softness * 0.5
+        let shape = d.radius - blur
+        let (out_x, out_y) = (d.radius * reach_x + EDGE, d.radius * reach_y + EDGE)
+        if x + out_x <= left || x - out_x >= right || y + out_y <= top || y - out_y >= bottom { continue }
+        if clips && seen(mut l, d.x - d.radius, d.y - d.radius, d.radius * 2.0, d.radius * 2.0, t) is .None { continue }
+        let color = packed(Color { a, ..d.color })
+        let size = shape * 2.0
+        let (across_x, across_y, down_x, down_y) = (t.a * size, t.b * size, t.c * size, t.d * size)
+        count_textureless(mut l)
+        l.add([
+            across_x, across_y, down_x, down_y, x - (across_x + down_x) / 2.0, y - (across_y + down_y) / 2.0,
+            size, size, ROUND, if blur > 0.0 { blur } else { color },
+            color, std.f32.from_bits((if blur > 0.0 { KIND_BLURRED } else { KIND_SHAPE }) | (l.clip << 8)),
+        ])
+    }
+}
+
+/// The bits of a full corner radius without an outline.
+priv const ROUND: f32 = std.f32.from_bits(65535)
