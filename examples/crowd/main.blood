@@ -1,5 +1,5 @@
-/// Measures drawing without a window. Each time is the median over the frames. "list" turns the
-/// scene into instances, "record" hands them to SDL, and "GPU" is the wait until they are drawn.
+/// Drag to move around 3600 cards, and zoom with the wheel or two fingers. `crowd bench` measures
+/// drawing instead, without a window.
 namespace crowd
 
 priv const SIDE: u64 = 60
@@ -11,7 +11,8 @@ priv fn median(mut times: Vec<u64>) -> u64 {
     if times.is_empty() { 0 } else { times[times.len() / 2] / 1000 }
 }
 
-/// Draws the scene `frames` times with the camera at `scale`, sliding a little each frame.
+/// Prints median times: "list" turns the scene into instances, "record" hands them to SDL, and "GPU"
+/// is the wait until they are drawn. Draws the scene `frames` times with the camera at `scale`, sliding a little each frame.
 priv fn measure(name: str, scale: f32, frames: u64, mut scene: vein2d.Scene, world: vein2d.NodeId, mut r: vein2d.sdl.Renderer) needs { sdl3.Sdl, std.sys.Host } fails { sdl3.Error } requires scene.contains(world) {
     let target = r.device().create_target_texture(WIDTH, HEIGHT)?
     defer r.device().release_texture(move target)
@@ -47,33 +48,93 @@ priv fn measure(name: str, scale: f32, frames: u64, mut scene: vein2d.Scene, wor
     std.sys.Stdio.eprintln("$name: list ${median(mut list_times)} us, record ${median(mut record_times)} us, GPU ${median(mut gpu_times)} us, ${list.len()} instances, ${list.batches().len()} batches")
 }
 
-priv fn run(frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Host } fails { sdl3.Error, coretext.Error } {
+priv fn benchmark(frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Host } fails { sdl3.Error, coretext.Error } {
     sdl3.init()?
     defer sdl3.quit()
     let r = vein2d.sdl.Renderer.new(sdl3.Device.open(false)?, sdl3.RGBA8, .Linear)?
     defer vein2d.sdl.Renderer.close(move r)
     let font = vein2d.text.Font.system(16.0, 1.0)?
     defer vein2d.text.Font.close(move font, mut r)
+    let icons = add_icons(mut r)?
+    for effects in [false, true] {
+        let scene = vein2d.Scene.new()
+        let world = scene.add(scene.root(), vein2d.Node {})
+        add_cards(mut scene, world, SIDE, effects, icons, mut font, mut r)?
+        std.sys.Stdio.eprintln("${scene.len()} nodes, ${if effects { "with" } else { "without" }} shadows and outlined text")
+        measure("  everything visible", 0.08, frames, mut scene, world, mut r)?
+        measure("  a few cards visible", 1.0, frames, mut scene, world, mut r)?
+    }
+}
 
+/// Follows the mouse and the trackpad. Returns false once the user asks to quit.
+priv fn handle_events(mut camera: vein2d.Camera, mut mouse: (f32, f32)) -> bool needs { sdl3.Sdl } {
+    while sdl3.poll_event() is .Some(event) {
+        match event {
+            .Quit => return false
+            .KeyDown { key } if key == sdl3.KEY_ESCAPE => return false
+            .MouseDown { button, .. } if button == sdl3.BUTTON_LEFT => camera.hold()
+            .MouseUp { button, .. } if button == sdl3.BUTTON_LEFT => camera.release()
+            .MouseMove { x, y } => {
+                if camera.is_held() { camera.drag(x - mouse.0, y - mouse.1) }
+                mouse = (x, y)
+            }
+            .Wheel { y, .. } => camera.zoom(std.f32.exp(y * 0.1), mouse.0, mouse.1)
+            .Pinch { scale } => camera.zoom(scale, mouse.0, mouse.1)
+            _ => {}
+        }
+    }
+    true
+}
+
+/// `zoom` is a percentage; 0 fits all cards into the window.
+priv fn explore(max_frames: u64, zoom: u64) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let window = vein2d.sdl.Window.open("vein2d: crowd", WIDTH.to_i32(), HEIGHT.to_i32(), .Linear)?
+    defer vein2d.sdl.Window.close(move window)
+    let font = vein2d.text.Font.system(16.0, window.pixel_density())?
+    defer vein2d.text.Font.close(move font, mut window.renderer)
     let scene = vein2d.Scene.new()
     let world = scene.add(scene.root(), vein2d.Node {})
-    let icons = add_icons(mut r)?
-    add_cards(mut scene, world, SIDE, icons, mut font, mut r)?
-    std.sys.Stdio.eprintln("${scene.len()} nodes, $frames frames")
-    measure("everything visible", 0.08, frames, mut scene, world, mut r)?
-    measure("a few cards visible", 1.0, frames, mut scene, world, mut r)?
+    let icons = add_icons(mut window.renderer)?
+    add_cards(mut scene, world, SIDE, true, icons, mut font, mut window.renderer)?
+
+    let camera = vein2d.Camera.new(0.05, 8.0)
+    let (width, height) = window.size()?
+    let side = SIDE.to_f32() * SPACING
+    camera.fit(vein2d.Rect { x: -SPACING / 2.0, y: -SPACING / 2.0, w: side, h: side }, width, height, 20.0)
+    if zoom > 0 { camera.zoom(zoom.to_f32() / 100.0 / camera.scale, width / 2.0, height / 2.0) }
+
+    let mouse: (f32, f32) = (width / 2.0, height / 2.0)
+    let list = vein2d.DrawList.new()
+    let previous = sdl3.ticks_ns()
+    let frames: u64 = 0
+    while frames < max_frames && handle_events(mut camera, mut mouse) {
+        let now = sdl3.ticks_ns()
+        camera.step((now - previous).to_f32() / 1000000000.0)
+        previous = now
+        scene.update(world) { mut n => camera.place(mut n) }
+        let (w, h) = window.size()?
+        list.clear()
+        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w, h }))
+        scene.draw(mut list)
+        let _ = window.draw(vein2d.Color { r: 0.3, g: 0.32, b: 0.38 }, list)?
+        frames += 1
+    }
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, sdl3.Sdl, coretext.CoreText } {
         let args = std.os.args()
-        let frames = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { 500 }
-        if frames == 0 {
-            std.sys.Stdio.eprintln("usage: crowd [FRAMES]")
+        let measuring = args.len() > 0 && args[0] == "bench"
+        let frames = if args.len() > 1 { std.num.parse_u64(args[1]) ?? 0 } else if measuring { 300 } else { std.u64.MAX }
+        let zoom = if args.len() > 2 { std.num.parse_u64(args[2]) ?? 0 } else { 0 }
+        if frames == 0 || (args.len() > 0 && !measuring && args[0] != "show") {
+            std.sys.Stdio.eprintln("usage: crowd [show [FRAMES [ZOOM_PERCENT]] | bench [FRAMES]]")
             return 2
         }
         try {
-            run(frames)?
+            if measuring { benchmark(frames)? } else { explore(frames, zoom)? }
             0
         } catch {
             sdl3.Error { message } => {

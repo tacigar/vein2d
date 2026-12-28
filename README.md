@@ -5,7 +5,7 @@ early experimental stage.
 
 | Package | Role |
 |---|---|
-| `vein2d` | Scene, transforms and batching. Pure Blood, no FFI. |
+| `vein2d` | Scene, camera, transforms and batching. Pure Blood, no FFI. |
 | `vein2d.sdl` | Draws `vein2d` output with SDL3. |
 | `vein2d.text` | Turns text into `vein2d` labels with CoreText. macOS only. |
 | `sdl3` | Standalone SDL3 bindings. Knows nothing about `vein2d`. |
@@ -27,10 +27,23 @@ blood run drag.main              # cards to pick up with the mouse
 blood run slime.main             # sprite-sheet animation from a PNG
 blood run text.main              # Japanese, emoji and a changing counter
 blood run panel.main             # a button, a switch and a gauge made of shapes and text
+blood run crowd.main             # 3600 cards to pan and zoom through
 
 # Without waiting for the display, and with frame times printed at the end:
 blood build sprites.main -o build/sprites && ./build/sprites 100000 600
+
+# Time spent on the CPU and the GPU, without a window:
+blood build crowd.main -o build/crowd && ./build/crowd bench
 ```
+
+## Drawing fast
+
+- Call `DrawList.set_bounds` with the window's size, so that whatever is outside isn't drawn.
+- In a world much larger than the window, give groups an `extent`. Everything below a group out of
+  sight is then skipped at once.
+- Shapes, text and up to 16 textures share one draw call. Beyond 16, sprites that are drawn one after
+  another should use the same few textures.
+- Move the world with a `Camera`, which changes one node.
 
 ## Known gaps
 
@@ -42,6 +55,9 @@ blood build sprites.main -o build/sprites && ./build/sprites 100000 600
 - A group's alpha multiplies into each sprite, so overlapping sprites in a faded group show through
   each other.
 - Shapes are rectangles, rounded rectangles, circles and lines. There are no ellipses, polygons,
-  curves or gradients.
+  curves or gradients. Shapes can be blurred, for shadows and glows; pictures and text can't.
 - Text doesn't wrap by itself, and glyphs stay in memory until their font is closed.
 - Text is sharp at the size its font was opened with; scaling a node up blurs it.
+  Scaled down, it stays smooth to about a quarter of that size.
+- Frames packed side by side in one image can bleed into each other when they are drawn small with
+  the `Linear` filter. Leave clear pixels between them.

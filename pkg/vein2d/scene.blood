@@ -31,6 +31,10 @@ pub struct Node {
     sprite: Option<Sprite> = .None
     /// Drawn over the sprite and behind the children.
     label: Option<Label> = .None
+    /// A box, in this node's coordinates, that holds everything this node and those below it show.
+    /// `Scene.draw` and `Scene.hit` then skip them all at once when the box is out of the way, which
+    /// pays off for groups in a large world. Anything outside the box may vanish.
+    extent: Option<Rect> = .None
 }
 
 /// A straight line with round ends.
@@ -196,12 +200,16 @@ priv fn hit_below(s: Scene, id: NodeId, parent: Transform, x: f32, y: f32) -> Op
     let entry = s.entries.values_view()[s.index(id)]
     if !entry.node.visible || !entry.node.touchable || entry.node.alpha <= 0.0 { return .None }
     let t = entry.node.transform().within(parent)
+    let local = t.unapply(x, y)
+    if entry.node.extent is .Some(e) && local is .Some((ex, ey)) {
+        if ex < e.x || ex >= e.x + e.w || ey < e.y || ey >= e.y + e.h { return .None }
+    }
     // The reverse of the drawing order: the last child is in front, and the sprite behind them all.
     for i in 0..entry.children.len() {
         let child = entry.children[entry.children.len() - 1 - i]
         if hit_below(s, child, t, x, y) is .Some(found) { return .Some(found) }
     }
-    let .Some((px, py)) = t.unapply(x, y) else { return .None }
+    let .Some((px, py)) = local else { return .None }
     if entry.node.shape is .Some(shape) && shape.covers(px, py) { return .Some(id) }
     if entry.node.sprite is .Some(sprite) && sprite.covers(px, py) { return .Some(id) }
     if entry.node.label is .Some(label) && covers(px, py, label.width, label.height, label.anchor_x, label.anchor_y) {
@@ -223,6 +231,7 @@ priv fn draw_below(s: Scene, id: NodeId, parent: Transform, parent_alpha: f32, m
     let alpha = parent_alpha * entry.node.alpha
     if !entry.node.visible || alpha <= 0.0 { return }
     let t = entry.node.transform().within(parent)
+    if entry.node.extent is .Some(e) && seen(list, e.x, e.y, e.w, e.h, t) is .None { return }
     if entry.node.shape is .Some(shape) {
         list.push_shape(Shape {
             fill: shape.fill.faded(alpha)

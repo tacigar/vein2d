@@ -22,6 +22,9 @@ pub struct Camera {
     priv speed_y: f32 = 0.0
 }
 
+/// A camera at its natural size that can zoom from `min_scale` to `max_scale`.
+pub fn Camera.new(min_scale: f32, max_scale: f32) -> Camera { Camera { min_scale, max_scale } }
+
 /// Slower than this, in points per second, the camera stops.
 priv const STILL: f32 = 4.0
 

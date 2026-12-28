@@ -195,3 +195,19 @@ test "a node draws its shape, then its sprite, all faded alike" {
     assert list.len() == 2 && list.batches().len() == 1
     assert d[0] == 6.0 && d[10].to_bits() >> 24 == 128 && d[12] == 2.0 && d[22].to_bits() >> 24 == 128
 }
+
+test "draw and hit skip everything below a node whose extent is out of the way" {
+    let s = Scene.new()
+    let group = s.add(s.root(), Node { x: 50.0, extent: .Some(Rect { x: 0.0, y: 0.0, w: 20.0, h: 20.0 }) })
+    // One inside the extent, and one that breaks the promise.
+    let inside = s.add(group, Node { x: 10.0, y: 10.0, sprite: mark(1) })
+    let _ = s.add(group, Node { x: -40.0, y: 10.0, sprite: mark(2) })
+    assert s.hit(60.0, 10.0) == .Some(inside) && s.hit(10.0, 10.0) == .None
+    let list = DrawList.new()
+    s.draw(mut list)
+    assert list.len() == 2
+    list.clear()
+    list.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 30.0, h: 30.0 }))
+    s.draw(mut list)
+    assert list.len() == 0
+}
