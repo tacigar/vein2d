@@ -1,0 +1,205 @@
+/// Changes over time: `Tween` for one number, and `Motions` for the nodes of a scene.
+namespace vein2d
+
+/// How the speed changes on the way.
+@derive(Copy, Eq, Show)
+pub enum Ease {
+    /// Always the same speed.
+    Linear
+    /// Starts at rest and gets faster.
+    In
+    /// Starts fast and comes to rest.
+    Out
+    /// Starts and ends at rest.
+    InOut
+}
+
+@derive(Copy, Eq, Show)
+pub struct Timing {
+    seconds: f32 = 0.3
+    ease: Ease = .Out
+    /// How many seconds to stand still first.
+    delay: f32 = 0.0
+}
+
+/// A number on its way to another. It moves only in `step`.
+@derive(Copy, Eq, Show)
+pub struct Tween {
+    // Every way of easing is the one cubic curve with these places and speeds at its ends.
+    priv from: f32
+    priv to: f32
+    priv start_speed: f32
+    priv end_speed: f32
+    priv seconds: f32
+    /// Negative during the delay.
+    priv elapsed: f32
+}
+
+/// A number that rests at `value`.
+pub fn Tween.rest(value: f32) -> Tween { Tween { from: value, to: value, start_speed: 0.0, end_speed: 0.0, seconds: 0.0, elapsed: 0.0 } }
+
+pub fn Tween.is_moving(t: Tween) -> bool { t.elapsed < t.seconds }
+
+/// Where it goes, or rests.
+pub fn Tween.target(t: Tween) -> f32 { t.to }
+
+pub fn Tween.value(t: Tween) -> f32 {
+    if t.elapsed >= t.seconds { return t.to }
+    if t.elapsed <= 0.0 { return t.from }
+    let x = t.elapsed / t.seconds
+    let y = 1.0 - x
+    // Written from both ends, so that it is exact there.
+    t.from + (t.to - t.from) * x * x * (3.0 - 2.0 * x) + (t.start_speed * y - t.end_speed * x) * x * y * t.seconds
+}
+
+/// How much `value` changes per second at this moment.
+pub fn Tween.speed(t: Tween) -> f32 {
+    if t.elapsed >= t.seconds || t.elapsed < 0.0 { return 0.0 }
+    let x = t.elapsed / t.seconds
+    let y = 1.0 - x
+    (t.to - t.from) * 6.0 * x * y / t.seconds + t.start_speed * y * (1.0 - 3.0 * x) + t.end_speed * x * (3.0 * x - 2.0)
+}
+
+/// Heads for `to` from wherever it is. If it is moving already it keeps its speed and turns smoothly,
+/// whatever the easing, and it arrives early rather than overshoot. If it is heading for `to`
+/// already, nothing changes, so this may be called every frame.
+pub fn Tween.go(mut t: Tween, to: f32, timing: Timing) {
+    if to == t.to { return }
+    let from = t.value()
+    let speed = t.speed()
+    let away = to - from
+    let seconds = timing.seconds
+    let keeps_speed = speed != 0.0 && timing.delay <= 0.0
+    // Faster than this, the curve would pass `to` and come back.
+    if keeps_speed && speed * away >= 0.0 { seconds = std.num.min(seconds, 3.0 * away / speed) }
+    if !(seconds > 0.0) && timing.delay <= 0.0 {
+        t = Tween.rest(to)
+        return
+    }
+    seconds = std.num.max(seconds, 0.0)
+    let even = if seconds > 0.0 { away / seconds } else { 0.0 }
+    let (start_speed, end_speed): (f32, f32) = match timing.ease {
+        .Linear => (even, even)
+        .In => (0.0, even * 3.0)
+        .Out => (even * 3.0, 0.0)
+        .InOut => (0.0, 0.0)
+    }
+    t = Tween { from, to, start_speed: if keeps_speed { speed } else { start_speed }, end_speed, seconds, elapsed: -std.num.max(timing.delay, 0.0) }
+}
+
+/// Lets time pass and returns the new value.
+pub fn Tween.step(mut t: Tween, seconds: f32) -> f32 {
+    if t.is_moving() { t.elapsed += std.num.max(seconds, 0.0) }
+    t.value()
+}
+
+/// The parts of a node that `Motions` can change.
+@derive(Copy, Eq, Hash, Show)
+pub enum Property { X, Y, Rotation, ScaleX, ScaleY, Alpha }
+
+priv const PROPERTIES: [Property; 6] = [.X, .Y, .Rotation, .ScaleX, .ScaleY, .Alpha]
+
+priv fn read(n: Node, p: Property) -> f32 {
+    match p {
+        .X => n.x
+        .Y => n.y
+        .Rotation => n.rotation
+        .ScaleX => n.scale_x
+        .ScaleY => n.scale_y
+        .Alpha => n.alpha
+    }
+}
+
+priv fn write(mut n: Node, p: Property, value: f32) {
+    match p {
+        .X => n.x = value
+        .Y => n.y = value
+        .Rotation => n.rotation = value
+        .ScaleX => n.scale_x = value
+        .ScaleY => n.scale_y = value
+        .Alpha => n.alpha = value
+    }
+}
+
+@derive(Copy)
+priv struct Motion { node: NodeId, property: Property, tween: Tween }
+
+/// Moves nodes of one scene. Only nodes on their way take any time; the rest are forgotten.
+pub struct Motions {
+    priv moving: Vec<Motion>
+    /// Where each is in `moving`.
+    priv places: Map<(NodeId, Property), u64>
+}
+
+pub fn Motions.new() -> Motions { Motions { moving: [], places: Map.new() } }
+
+/// Sends one property of a node to `to`, as `Tween.go`. Until it arrives, `step` overwrites whatever
+/// else sets that property.
+pub fn Motions.animate(mut m: Motions, scene: Scene, node: NodeId, property: Property, to: f32, timing: Timing) requires scene.contains(node) {
+    if m.places.lookup((node, property)) is .Some(i) {
+        m.moving[i].tween.go(to, timing)
+        return
+    }
+    let tween = Tween.rest(read(scene.node(node), property))
+    tween.go(to, timing)
+    if tween.target() == read(scene.node(node), property) && !tween.is_moving() { return }
+    m.places.insert((node, property), m.moving.len())
+    m.moving.push(Motion { node, property, tween })
+}
+
+/// Sends a node's origin to `(x, y)`, in its parent's coordinates.
+pub fn Motions.move_to(mut m: Motions, scene: Scene, node: NodeId, x: f32, y: f32, timing: Timing) requires scene.contains(node) {
+    m.animate(scene, node, .X, x, timing)
+    m.animate(scene, node, .Y, y, timing)
+}
+
+/// Sends a node to `scale` times its size, both across and down.
+pub fn Motions.scale_to(mut m: Motions, scene: Scene, node: NodeId, scale: f32, timing: Timing) requires scene.contains(node) {
+    m.animate(scene, node, .ScaleX, scale, timing)
+    m.animate(scene, node, .ScaleY, scale, timing)
+}
+
+/// Leaves the node as it is now.
+pub fn Motions.stop(mut m: Motions, node: NodeId) {
+    for p in PROPERTIES { if m.places.lookup((node, p)) is .Some(i) { forget(mut m, i) } }
+}
+
+pub fn Motions.is_moving(m: Motions, node: NodeId) -> bool {
+    for p in PROPERTIES { if m.places.lookup((node, p)) is .Some(_) { return true } }
+    false
+}
+
+/// Whether nothing moves, and so `step` wouldn't change the scene.
+pub fn Motions.is_idle(m: Motions) -> bool { m.moving.is_empty() }
+
+/// Lets time pass and moves the nodes. Call it once per frame with the seconds since the last one.
+pub fn Motions.step(mut m: Motions, mut scene: Scene, seconds: f32) {
+    let i: u64 = 0
+    while i < m.moving.len() {
+        let motion = m.moving[i]
+        if !scene.contains(motion.node) {
+            forget(mut m, i)
+            continue
+        }
+        let value = motion.tween.step(seconds)
+        scene.update(motion.node) { mut n => write(mut n, motion.property, value) }
+        if motion.tween.is_moving() {
+            m.moving[i].tween = motion.tween
+            i += 1
+        } else {
+            forget(mut m, i)
+        }
+    }
+}
+
+/// Removes motion `i`, whose place the last one takes.
+priv fn forget(mut m: Motions, i: u64) {
+    let gone = m.moving[i]
+    let _ = m.places.remove((gone.node, gone.property))
+    let last = m.moving.len() - 1
+    if i < last {
+        m.moving[i] = m.moving[last]
+        m.places.insert((m.moving[i].node, m.moving[i].property), i)
+    }
+    m.moving.truncate(last)
+}

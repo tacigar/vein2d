@@ -1,0 +1,93 @@
+namespace vein2d
+
+priv const EASES: [Ease; 4] = [.Linear, .In, .Out, .InOut]
+
+priv fn within(a: f32, b: f32, most: f32) -> bool { std.f32.abs(a - b) <= most }
+
+test "every easing goes from one end to the other without turning back" {
+    for ease in EASES {
+        let t = Tween.rest(10.0)
+        t.go(30.0, .{ seconds: 1.0, ease })
+        let last = t.value()
+        assert last == 10.0
+        for _ in 0..70 {
+            let now = t.step(1.0 / 64.0)
+            assert now >= last - 0.0001 && now <= 30.0001
+            last = now
+        }
+        assert last == 30.0 && !t.is_moving() && t.speed() == 0.0
+    }
+}
+
+test "easings differ in the middle as they should" {
+    let at: Vec<f32> = []
+    for ease in EASES {
+        let t = Tween.rest(0.0)
+        t.go(64.0, .{ seconds: 1.0, ease })
+        at.push(t.step(0.25))
+    }
+    assert at == [16.0, 1.0, 37.0, 10.0]
+}
+
+test "a change of course keeps the speed, and never overshoots" {
+    for ease in EASES {
+        for to in [200.0f32, 55.0, -50.0] {
+            let t = Tween.rest(0.0)
+            t.go(100.0, .{ seconds: 1.0 })
+            let _ = t.step(0.2)
+            let (value, speed) = (t.value(), t.speed())
+            assert value < 55.0
+            t.go(to, .{ seconds: 1.0, ease })
+            assert t.value() == value && within(t.speed(), speed, 0.01)
+            let (low, high) = (value, value)
+            while t.is_moving() {
+                let now = t.step(0.005)
+                low = std.num.min(low, now)
+                high = std.num.max(high, now)
+            }
+            assert t.value() == to
+            if to > value { assert low >= value - 0.001 && high <= to + 0.001 } else { assert low >= to - 0.001 }
+        }
+    }
+}
+
+test "asking for the same place again changes nothing, and a delay waits" {
+    let t = Tween.rest(0.0)
+    for _ in 0..10 {
+        t.go(8.0, .{ seconds: 1.0, ease: .Linear })
+        let _ = t.step(0.125)
+    }
+    assert t.value() == 8.0 && !t.is_moving()
+    t.go(0.0, .{ seconds: 0.5, ease: .Linear, delay: 1.0 })
+    assert t.step(0.75) == 8.0 && t.is_moving()
+    assert t.step(0.5) == 4.0 && t.step(9.0) == 0.0
+    // No time at all.
+    t.go(5.0, .{ seconds: 0.0 })
+    assert t.value() == 5.0 && !t.is_moving()
+}
+
+test "motions move nodes, and forget those that arrived, stopped or are gone" {
+    let s = Scene.new()
+    let a = s.add(s.root(), Node { x: 10.0 })
+    let b = s.add(s.root(), Node {})
+    let c = s.add(s.root(), Node {})
+    let m = Motions.new()
+    m.move_to(s, a, 20.0, 0.0, .{ seconds: 1.0, ease: .Linear })
+    m.scale_to(s, b, 3.0, .{ seconds: 2.0, ease: .Linear })
+    m.animate(s, c, .Alpha, 0.0, .{ seconds: 2.0, ease: .Linear })
+    // Its y doesn't change, so only x is on the way.
+    assert m.moving.len() == 4
+    m.step(mut s, 0.5)
+    assert s.node(a).x == 15.0 && s.node(b).scale_x == 1.5 && s.node(b).scale_y == 1.5 && s.node(c).alpha == 0.75
+    m.step(mut s, 0.5)
+    assert s.node(a).x == 20.0 && !m.is_moving(a) && m.is_moving(b) && m.is_moving(c)
+    m.stop(b)
+    s.remove(c)
+    m.step(mut s, 0.5)
+    assert m.is_idle() && s.node(b).scale_x == 2.0
+    // Forgotten motions start again from where the node is.
+    s.update(a) { mut n => n.x = 100.0 }
+    m.animate(s, a, .X, 0.0, .{ seconds: 1.0, ease: .Linear })
+    m.step(mut s, 0.5)
+    assert s.node(a).x == 50.0
+}

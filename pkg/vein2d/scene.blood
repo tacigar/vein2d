@@ -3,7 +3,7 @@ namespace vein2d
 
 /// Names one node of one `Scene`. It goes stale when the node is removed and never names a later
 /// node by accident. Keep each id with its own scene.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Hash, Show)
 pub struct NodeId {
     /// `SlotMap.Key.raw`. The key itself isn't `Copy`, because `Entry` isn't.
     priv word: u64
