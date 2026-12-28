@@ -37,6 +37,7 @@ blood run crowd.main             # 3600 cards to pan and zoom through
 blood run scroll.main            # a scrolling list in a rounded frame
 blood run graph.main             # boxes to drag, joined by curves
 blood run shuffle.main           # tiles that glide from one arrangement to the next
+blood run meadow.main           # a small game: a slime gathers dewdrops
 
 # Without waiting for the display, and with frame times printed at the end:
 blood build sprites.main -o build/sprites && ./build/sprites 100000 600
