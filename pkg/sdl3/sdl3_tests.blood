@@ -98,3 +98,53 @@ test "sizes that would overrun a buffer are refused" {
         commands.stream(device, stream, [1.0, 2.0])?
     }
 }
+
+/// Queues an `SDL_Event` given as its bytes, so that decoding is tested against SDL's own layout.
+priv extern service Push {
+    fn push(@ptr mut event: [u8]) -> bool = "SDL_PushEvent"
+}
+
+/// A mouse event with `button` at byte 24 and two floats from byte `floats_at`.
+priv fn mouse_event(kind: u32, button: u8, floats_at: u64, x: f32, y: f32) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u32_le(kind)
+    while bytes.len() < 24 { bytes.push_byte(0) }
+    if floats_at > 24 {
+        bytes.push_byte(button)
+        while bytes.len() < floats_at { bytes.push_byte(0) }
+    }
+    bytes.push_u32_le(x.to_bits())
+    bytes.push_u32_le(y.to_bits())
+    while bytes.len() < 128 { bytes.push_byte(0) }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+@target(os: "macos")
+test "mouse events carry their button and position" {
+    provide { Sdl, Push } {
+        init()?
+        defer quit()
+        while poll_event() is .Some(_) {}
+        for event in [
+            mouse_event(EVENT_MOUSE_MOTION, 0, 28, 10.5, 20.0),
+            mouse_event(EVENT_MOUSE_BUTTON_DOWN, 1, 28, 11.0, 21.0),
+            mouse_event(EVENT_MOUSE_BUTTON_UP, 3, 28, 12.0, 22.0),
+            mouse_event(EVENT_MOUSE_WHEEL, 0, 24, 0.5, -2.0),
+        ] {
+            let bytes = event.clone()
+            assert Push.push(mut bytes)
+        }
+        let seen: Vec<Event> = []
+        while poll_event() is .Some(event) {
+            if !(event is .Other { .. }) { seen.push(event) }
+        }
+        let want: Vec<Event> = [
+            .MouseMove { x: 10.5, y: 20.0 },
+            .MouseDown { button: BUTTON_LEFT, x: 11.0, y: 21.0 },
+            .MouseUp { button: BUTTON_RIGHT, x: 12.0, y: 22.0 },
+            .Wheel { x: 0.5, y: -2.0 },
+        ]
+        // The real mouse may move during the test and add events of its own.
+        for event in want { assert seen.contains(event) }
+    }
+}

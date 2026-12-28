@@ -7,6 +7,9 @@
 typedef struct {
     uint32_t kind;
     uint32_t key;
+    uint32_t button;
+    float x;
+    float y;
 } bsdl_event;
 
 /* Mirrors `VertexAttribute` in sdl3.blood. */
@@ -27,8 +30,27 @@ float bsdl_refresh_rate(SDL_Window *window) {
 bool bsdl_poll_event(bsdl_event *out) {
     SDL_Event e;
     if (!SDL_PollEvent(&e)) return false;
-    out->kind = e.type;
-    out->key = (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) ? e.key.key : 0;
+    *out = (bsdl_event){.kind = e.type};
+    switch (e.type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+        out->key = e.key.key;
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        out->x = e.motion.x;
+        out->y = e.motion.y;
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        out->button = e.button.button;
+        out->x = e.button.x;
+        out->y = e.button.y;
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        out->x = e.wheel.x;
+        out->y = e.wheel.y;
+        break;
+    }
     return true;
 }
 
