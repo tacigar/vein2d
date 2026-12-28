@@ -1,0 +1,94 @@
+/// Draws one triangle until the window closes or Escape is pressed. An optional argument stops
+/// after that many frames: `blood run triangle.main -- 60`.
+namespace triangle
+
+priv const SHADER: str = """
+#include <metal_stdlib>
+using namespace metal;
+struct In { float2 pos [[attribute(0)]]; float4 color [[attribute(1)]]; };
+struct Out { float4 pos [[position]]; float4 color; };
+vertex Out vs(In in [[stage_in]]) { return { float4(in.pos, 0.0, 1.0), in.color }; }
+fragment float4 fs(Out in [[stage_in]]) { return in.color; }
+"""
+
+// x, y, r, g, b, a
+priv const VERTICES: [f32; 18] = [
+    0.0, 0.6, 1.0, 0.25, 0.3, 1.0,
+    -0.6, -0.6, 0.3, 0.9, 0.5, 1.0,
+    0.6, -0.6, 0.3, 0.5, 1.0, 1.0,
+]
+priv const VERTEX_BYTES: u32 = 24
+
+/// Handles waiting events. Returns false once the user asks to quit.
+priv fn keep_running() -> bool needs { sdl3.Sdl } {
+    while sdl3.poll_event() is .Some(event) {
+        match event {
+            .Quit => return false
+            .KeyDown { key } if key == sdl3.KEY_ESCAPE => return false
+            _ => {}
+        }
+    }
+    true
+}
+
+priv fn draw(device: sdl3.Device, window: sdl3.Window, pipeline: sdl3.Pipeline, vertices: sdl3.Buffer) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let commands = device.commands()?
+    defer sdl3.Commands.submit(move commands)?
+    if commands.window_target(window)? is .Some(target) {
+        let pass = commands.begin_pass(target, sdl3.Color { r: 0.08, g: 0.08, b: 0.12 })?
+        pass.bind_pipeline(pipeline)
+        pass.bind_vertex_buffer(vertices)
+        pass.draw(3)
+        sdl3.RenderPass.end(move pass)
+    }
+}
+
+priv fn run(max_frames: u64) -> u64 needs { sdl3.Sdl } fails { sdl3.Error } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let window = sdl3.Window.open("vein2d: triangle", 800, 600)?
+    defer sdl3.Window.close(move window)
+    let device = sdl3.Device.open(true)?
+    defer sdl3.Device.close(move device)
+    device.claim_window(window)?
+    defer device.release_window(window)
+
+    let vs = device.create_shader(SHADER, c"vs", .Vertex)?
+    defer device.release_shader(move vs)
+    let fs = device.create_shader(SHADER, c"fs", .Fragment)?
+    defer device.release_shader(move fs)
+    let pipeline = device.create_pipeline(vs, fs, device.window_format(window), VERTEX_BYTES, [
+        sdl3.VertexAttribute { location: 0, format: sdl3.FLOAT2, offset: 0 },
+        sdl3.VertexAttribute { location: 1, format: sdl3.FLOAT4, offset: 8 },
+    ])?
+    defer device.release_pipeline(move pipeline)
+    let vertices = device.create_vertex_buffer(VERTICES)?
+    defer device.release_buffer(move vertices)
+
+    let frames: u64 = 0
+    while frames < max_frames && keep_running() {
+        draw(device, window, pipeline, vertices)?
+        frames += 1
+    }
+    device.wait_idle()?
+    frames
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sdl3.Sdl } {
+        let args = std.os.args()
+        let max_frames = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { std.u64.MAX }
+        if max_frames == 0 {
+            std.sys.Stdio.eprintln("usage: triangle [FRAMES]")
+            return 2
+        }
+        try {
+            let frames = run(max_frames)?
+            std.sys.Stdio.eprintln("drew ${frames} frames")
+            0
+        } catch { sdl3.Error { message } => {
+            std.sys.Stdio.eprintln("SDL: $message")
+            1
+        } }
+    }
+}

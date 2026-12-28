@@ -1,0 +1,6 @@
+/// A window with one triangle, using `sdl3` alone.
+Package {
+    name: "triangle"
+    entry: "triangle.main"
+    deps: [Dep { name: "sdl3", allow_ffi: true }]
+}

@@ -12,3 +12,11 @@ early experimental stage.
 ## Requirements
 
 macOS 15+ on Apple Silicon, Blood 0.0.25, Xcode Command Line Tools and `brew install sdl3`.
+
+## Try it
+
+```sh
+blood test                       # includes an offscreen GPU rendering test
+blood run triangle.main          # Escape quits
+blood run triangle.main -- 60    # stops after 60 frames
+```
