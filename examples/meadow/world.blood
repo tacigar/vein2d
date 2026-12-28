@@ -1,0 +1,154 @@
+/// The rules of the game, without anything on the screen.
+namespace meadow
+
+/// `#` is a tree, `~` water, `o` a dewdrop and `@` the start.
+priv const MAP: str = """
+########################################
+#......#......#.##.##o#................#
+#...##o#......#........................#
+#.#..#....#..............#..........#..#
+#...#.......#............#~~~~~..o...#.#
+#..#.#..~~~~~#...........~~~~~~~.....#.#
+#......~~~~~~~#..........#~~~~~.#.#....#
+##.#..~~~~~~~~~.#...................#.##
+#......~~~~~~~...............#....#..o.#
+#....#..~~~~~....................#.....#
+#..o..##..#...........#......#..#......#
+#..................@..........o........#
+#.......................#....~.........#
+#......#........#.........~~~~~~~......#
+#.....#..........##......~~~~~~~~~.....#
+#.#.#.#.....o.#......#..~~~~~~~~~~~....#
+#........~.....#...#.....~~~~~~~~~....##
+##.....~~~~~...#..........~~~~~~~o.....#
+#.....~~~~~~~................~.........#
+#.o..#.~~~~~..#...#..............#.....#
+#..#.....~.#...##.........#............#
+#.......o..#..........o....#.......##..#
+###..........#.......................o.#
+########################################
+"""
+
+/// Points from one tile to the next.
+priv const TILE: f32 = 48.0
+
+@derive(Copy, Eq, Show)
+pub enum Tile { Grass, Tree, Water }
+
+@derive(Copy, Eq, Show)
+pub struct Spot { x: f32, y: f32 }
+
+pub struct World {
+    columns: u64
+    rows: u64
+    tiles: Vec<Tile>
+    /// Where the slime's foot is, and where it started.
+    slime: Spot
+    start: Spot
+    drops: Vec<Spot>
+    /// Whether each drop has been gathered.
+    gathered: Vec<bool>
+    /// Since the slime first moved. It stops with the last drop.
+    seconds: f32
+}
+
+pub fn World.new() -> World {
+    let tiles: Vec<Tile> = []
+    let drops: Vec<Spot> = []
+    let gathered: Vec<bool> = []
+    let start = Spot { x: 0.0, y: 0.0 }
+    let rows: u64 = 0
+    for line in MAP.trim().split("\n") {
+        for i in 0..line.len() {
+            let spot = Spot { x: (i.to_f32() + 0.5) * TILE, y: (rows.to_f32() + 0.7) * TILE }
+            let c = line.byte(i)
+            if c == '@' { start = spot }
+            if c == 'o' {
+                drops.push(spot)
+                gathered.push(false)
+            }
+            tiles.push(if c == '#' { .Tree } else if c == '~' { .Water } else { .Grass })
+        }
+        rows += 1
+    }
+    let columns = tiles.len() / rows
+    World { columns, rows, tiles, slime: start, start, drops, gathered, seconds: 0.0 }
+}
+
+pub fn World.tile(w: World, column: u64, row: u64) -> Tile { w.tiles[row * w.columns + column] }
+
+/// All of the map.
+pub fn World.area(w: World) -> vein2d.Rect { vein2d.Rect { x: 0.0, y: 0.0, w: w.columns.to_f32() * TILE, h: w.rows.to_f32() * TILE } }
+
+pub fn World.left(w: World) -> u64 {
+    let left: u64 = 0
+    for done in w.gathered { if !done { left += 1 } }
+    left
+}
+
+/// Half of the ground that the slime takes up.
+priv const HALF_WIDTH: f32 = 15.0
+priv const HALF_DEPTH: f32 = 7.0
+
+/// Whether the slime could stand with its foot at `(x, y)`.
+pub fn World.is_free(w: World, x: f32, y: f32) -> bool {
+    for (dx, dy) in [(-HALF_WIDTH, -HALF_DEPTH), (HALF_WIDTH, -HALF_DEPTH), (-HALF_WIDTH, HALF_DEPTH), (HALF_WIDTH, HALF_DEPTH)] {
+        let column = ((x + dx) / TILE).to_u64()
+        let row = ((y + dy) / TILE).to_u64()
+        if column >= w.columns || row >= w.rows || w.tile(column, row) != .Grass { return false }
+    }
+    true
+}
+
+/// Points per second.
+priv const PACE: f32 = 210.0
+/// How near a drop has to be.
+priv const REACH: f32 = 30.0
+
+/// Walks towards `(dx, dy)`, each -1, 0 or 1, for `seconds`, and returns the drop gathered on the
+/// way. `seconds` has to be short enough not to jump over a tile.
+pub fn World.walk(mut w: World, dx: f32, dy: f32, seconds: f32) -> Option<u64> {
+    let moves = dx != 0.0 || dy != 0.0
+    if w.left() > 0 && (moves || w.seconds > 0.0) { w.seconds += seconds }
+    if !moves { return .None }
+    let step = PACE * seconds / std.f32.sqrt(dx * dx + dy * dy)
+    // One direction at a time, so that the slime slides along whatever is in the way.
+    if w.is_free(w.slime.x + dx * step, w.slime.y) { w.slime.x += dx * step }
+    if w.is_free(w.slime.x, w.slime.y + dy * step) { w.slime.y += dy * step }
+    for i in 0..w.drops.len() {
+        let (away_x, away_y) = (w.drops[i].x - w.slime.x, w.drops[i].y - w.slime.y)
+        if !w.gathered[i] && away_x * away_x + away_y * away_y < REACH * REACH {
+            w.gathered[i] = true
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Back to the start, with every drop in its place.
+pub fn World.restart(mut w: World) {
+    w.slime = w.start
+    w.seconds = 0.0
+    for i in 0..w.gathered.len() { w.gathered[i] = false }
+}
+
+/// The arrow keys, or W, A, S and D, that are down.
+@derive(Copy, Eq, Show)
+pub struct Keys { left: bool = false, right: bool = false, up: bool = false, down: bool = false }
+
+pub fn Keys.set(mut k: Keys, key: u32, down: bool) {
+    match key {
+        c if c == sdl3.KEY_LEFT || c == 'a' => k.left = down
+        c if c == sdl3.KEY_RIGHT || c == 'd' => k.right = down
+        c if c == sdl3.KEY_UP || c == 'w' => k.up = down
+        c if c == sdl3.KEY_DOWN || c == 's' => k.down = down
+        _ => {}
+    }
+}
+
+/// Opposite keys cancel each other out.
+pub fn Keys.direction(k: Keys) -> (f32, f32) {
+    let dx: f32 = if k.left == k.right { 0.0 } else if k.left { -1.0 } else { 1.0 }
+    let dy: f32 = if k.up == k.down { 0.0 } else if k.up { -1.0 } else { 1.0 }
+    (dx, dy)
+}

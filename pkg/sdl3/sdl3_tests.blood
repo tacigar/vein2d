@@ -163,7 +163,7 @@ test "mouse events carry their button and position" {
 }
 
 /// The start of `SDL_KeyboardEvent`, padded to the size of an `SDL_Event`.
-@repr(C) @derive(Copy)
+@repr(C)
 priv struct FakeKey { kind: u32, reserved: u32 = 0, time: u64 = 0, window: u32 = 0, which: u32 = 0, scancode: u32 = 0, key: u32, rest: [u64; 12] = [0; 12] }
 
 priv extern service Pushing {

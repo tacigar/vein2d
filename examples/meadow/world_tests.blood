@@ -1,0 +1,72 @@
+namespace meadow
+
+/// The tiles that can be reached from the start, side by side.
+priv fn reachable(w: World) -> Vec<bool> {
+    let seen: Vec<bool> = []
+    for _ in w.tiles { seen.push(false) }
+    let first = (w.start.y / TILE).to_u64() * w.columns + (w.start.x / TILE).to_u64()
+    seen[first] = true
+    let waiting: Vec<u64> = [first]
+    while waiting.len() > 0 {
+        let at = waiting.pop() catch { std.NotFound { .. } => break }
+        // Trees all around the map keep these inside.
+        for next in [at - 1, at + 1, at - w.columns, at + w.columns] {
+            if !seen[next] && w.tiles[next] == .Grass {
+                seen[next] = true
+                waiting.push(next)
+            }
+        }
+    }
+    seen
+}
+
+test "the map is closed by trees, and every drop can be reached" {
+    let w = World.new()
+    assert w.columns == 40 && w.rows == 24 && w.tiles.len() == 960
+    for x in 0..w.columns { assert w.tile(x, 0) == .Tree && w.tile(x, w.rows - 1) == .Tree }
+    for y in 0..w.rows { assert w.tile(0, y) == .Tree && w.tile(w.columns - 1, y) == .Tree }
+    let seen = reachable(w)
+    assert w.drops.len() == 12 && w.is_free(w.start.x, w.start.y)
+    for d in w.drops { assert seen[(d.y / TILE).to_u64() * w.columns + (d.x / TILE).to_u64()] }
+}
+
+test "walking is as fast at an angle, and slides along trees" {
+    let w = World.new()
+    let _ = w.walk(1.0, 1.0, 0.1)
+    let (dx, dy) = (w.slime.x - w.start.x, w.slime.y - w.start.y)
+    assert std.f32.abs(std.f32.sqrt(dx * dx + dy * dy) - PACE * 0.1) < 0.01
+    // The top left corner of the map is grass with trees above and to the left.
+    w.slime = Spot { x: 1.5 * TILE, y: 1.5 * TILE }
+    for _ in 0..60 { let _ = w.walk(-1.0, 1.0, 0.016) }
+    assert w.slime.x > TILE + HALF_WIDTH - 0.01 && w.slime.x < TILE + HALF_WIDTH + 4.0
+    assert w.slime.y > 3.0 * TILE
+}
+
+test "a drop is gathered once, and the clock runs from the first step to the last drop" {
+    let w = World.new()
+    let _ = w.walk(0.0, 0.0, 1.0)
+    assert w.seconds == 0.0
+    for i in 0..w.drops.len() {
+        w.slime = w.drops[i]
+        assert w.walk(1.0, 0.0, 0.01) == .Some(i)
+        assert w.walk(-1.0, 0.0, 0.01) == .None
+    }
+    assert w.left() == 0
+    let end = w.seconds
+    let _ = w.walk(1.0, 0.0, 0.01)
+    assert end > 0.1 && w.seconds == end
+    w.restart()
+    assert w.left() == 12 && w.slime == w.start && w.seconds == 0.0
+}
+
+test "keys count while they are down, and opposite ones cancel out" {
+    let k = Keys {}
+    k.set(sdl3.KEY_LEFT, true)
+    k.set('w', true)
+    assert k.direction() == (-1.0, -1.0)
+    k.set('d', true)
+    assert k.direction() == (0.0, -1.0)
+    k.set(sdl3.KEY_LEFT, false)
+    k.set('w', false)
+    assert k.direction() == (1.0, 0.0)
+}

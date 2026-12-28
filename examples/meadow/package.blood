@@ -1,0 +1,13 @@
+/// A small game: a slime walks around a meadow and gathers dewdrops.
+Package {
+    name: "meadow"
+    entry: "meadow.main"
+    deps: [
+        Dep { name: "coretext", allow_ffi: true },
+        Dep { name: "image", source: .Blood },
+        Dep { name: "sdl3", allow_ffi: true },
+        Dep { name: "vein2d" },
+        Dep { name: "vein2d.sdl", allow_ffi: true },
+        Dep { name: "vein2d.text", allow_ffi: true },
+    ]
+}
