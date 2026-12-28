@@ -57,14 +57,14 @@ priv fn benchmark(frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Host
     let font = vein2d.text.Font.system(16.0, 1.0)?
     defer vein2d.text.Font.close(move font, mut r)
     let icons = add_icons(mut r)?
-    let rounds: [(bool, bool); 3] = [(false, false), (true, false), (true, true)]
-    for (effects, clipped) in rounds {
+    let rounds: [(bool, bool, bool); 4] = [(false, false, false), (true, false, false), (true, true, false), (true, false, true)]
+    for (effects, clipped, faded) in rounds {
         let scene = vein2d.Scene.new()
         let inner = vein2d.Rect { x: 10.0, y: 10.0, w: WIDTH.to_f32() - 20.0, h: HEIGHT.to_f32() - 20.0 }
         let frame = scene.add(scene.root(), vein2d.Node { clip: if clipped { .Some(vein2d.Clip { rect: inner, radius: 40.0 }) } else { .None } })
         let world = scene.add(frame, vein2d.Node {})
-        add_cards(mut scene, world, SIDE, effects, icons, mut font, mut r)?
-        std.sys.Stdio.eprintln("${scene.len()} nodes, ${if effects { "with" } else { "without" }} shadows and outlined text${if clipped { ", in a rounded clip" } else { "" }}")
+        add_cards(mut scene, world, SIDE, .{ effects, faded }, icons, mut font, mut r)?
+        std.sys.Stdio.eprintln("${scene.len()} nodes, ${if effects { "with" } else { "without" }} shadows and outlined text${if clipped { ", in a rounded clip" } else { "" }}${if faded { ", each card faded as one" } else { "" }}")
         measure("  everything visible", 0.08, frames, mut scene, world, mut font, mut r)?
         measure("  a few cards visible", 1.0, frames, mut scene, world, mut font, mut r)?
         measure("  close up", 4.0, frames, mut scene, world, mut font, mut r)?
@@ -102,7 +102,7 @@ priv fn explore(max_frames: u64, zoom: u64) needs { sdl3.Sdl, coretext.CoreText 
     let scene = vein2d.Scene.new()
     let world = scene.add(scene.root(), vein2d.Node {})
     let icons = add_icons(mut window.renderer)?
-    add_cards(mut scene, world, SIDE, true, icons, mut font, mut window.renderer)?
+    add_cards(mut scene, world, SIDE, .{ effects: true }, icons, mut font, mut window.renderer)?
 
     let camera = vein2d.Camera.new(0.05, 8.0)
     let (width, height) = window.size()?

@@ -31,9 +31,12 @@ pub fn add_icons(mut r: vein2d.sdl.Renderer) -> Vec<vein2d.Texture> needs { sdl3
     icons
 }
 
-/// `side` by `side` cards below `parent`, with the first card's middle at the origin. With
-/// `effects`, cards have shadows and their labels outlines.
-pub fn add_cards(mut scene: vein2d.Scene, parent: vein2d.NodeId, side: u64, effects: bool, icons: [vein2d.Texture], mut font: vein2d.text.Font, mut r: vein2d.sdl.Renderer) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } requires scene.contains(parent) {
+/// With `effects`, cards have shadows and their labels outlines. With `faded`, each is half clear.
+@derive(Copy)
+pub struct Look { effects: bool = false, faded: bool = false }
+
+/// `side` by `side` cards below `parent`, with the first card's middle at the origin.
+pub fn add_cards(mut scene: vein2d.Scene, parent: vein2d.NodeId, side: u64, look: Look, icons: [vein2d.Texture], mut font: vein2d.text.Font, mut r: vein2d.sdl.Renderer) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } requires scene.contains(parent) {
     let half = SPACING / 2.0
     for row in 0..side {
         // Rows know their extent, so those out of sight cost next to nothing.
@@ -43,8 +46,8 @@ pub fn add_cards(mut scene: vein2d.Scene, parent: vein2d.NodeId, side: u64, effe
         })
         for column in 0..side {
             let i = row * side + column
-            let card = scene.add(line, vein2d.Node { x: column.to_f32() * SPACING })
-            if effects {
+            let card = scene.add(line, vein2d.Node { x: column.to_f32() * SPACING, alpha: if look.faded { 0.5 } else { 1.0 }, fade_as_one: true })
+            if look.effects {
                 let shadow = vein2d.Shape { width: 116.0, height: 116.0, radius: 16.0, fill: vein2d.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.6 }, blur: 10.0 }
                 let _ = scene.add(card, vein2d.Node { y: 6.0, touchable: false, shape: .Some(shadow) })
             }
@@ -59,7 +62,7 @@ pub fn add_cards(mut scene: vein2d.Scene, parent: vein2d.NodeId, side: u64, effe
                 })
             })
             let _ = scene.add(face, vein2d.Node { y: -16.0, sprite: .Some(icons[i % icons.len()].sprite()) })
-            let text = font.label(mut r, "card $i", outline: if effects { 2.5 } else { 0.0 })?
+            let text = font.label(mut r, "card $i", outline: if look.effects { 2.5 } else { 0.0 })?
             let _ = scene.add(face, vein2d.Node { y: 40.0, label: .Some(vein2d.Label { anchor_x: 0.5, anchor_y: 0.5, ..text }) })
         }
     }

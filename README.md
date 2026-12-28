@@ -47,6 +47,8 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
 - Move the world with a `Camera`, which changes one node.
 - `Node.clip` hides what children show outside a rounded rectangle. Clips don't add draw calls, and
   only what crosses an edge is cut pixel by pixel. Rows of a long list should have an `extent`.
+- Groups that fade as one share pictures: 3600 of them side by side take two draw calls. Each level of
+  such groups inside one another adds a pass, and their area is drawn twice.
 - To keep text sharp while zooming, call `Font.sharpen` after `Scene.draw`. It redraws only the
   letters in sight, and spreads many of them over a few frames.
 
@@ -59,7 +61,8 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
   `sdl3` alone, doesn't.
 - Clips are rectangles and rounded rectangles; a picture can't be a mask.
 - A group's alpha multiplies into each sprite, so overlapping sprites in a faded group show through
-  each other.
+  each other. Set `Node.fade_as_one` to fade the group like one picture; it needs
+  `DrawList.set_bounds`.
 - Shapes are rectangles, rounded rectangles, circles and lines. There are no ellipses, polygons,
   curves or gradients. Shapes can be blurred, for shadows and glows; pictures and text can't.
 - Text doesn't wrap by itself, and glyphs stay in memory until their font is closed.
