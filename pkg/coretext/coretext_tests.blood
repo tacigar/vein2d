@@ -74,3 +74,29 @@ test "bytes that aren't a font are refused" {
         }
     }
 }
+
+/// How many pixels of the middle row are more than half covered.
+priv fn solid(pixels: [u8], area: Box) -> u64 {
+    let row = area.height.to_u64() / 2 * area.width.to_u64()
+    let count: u64 = 0
+    for x in 0..area.width.to_u64() { if pixels[(row + x) * 4 + 3] > 127 { count += 1 } }
+    count
+}
+
+@target(os: "macos")
+test "an outline grows a letter on every side, but not an emoji" {
+    provide { CoreText } {
+        let font = Font.system(40.0)?
+        defer Font.close(move font)
+        let glyphs = font.shape("I🩸")?.glyphs
+        let plain = font.box_of(glyphs[0])
+        let grown = font.outline_box(glyphs[0], 3.0)
+        assert grown.left == plain.left - 3 && grown.top == plain.top + 3
+        assert grown.width == plain.width + 6 && grown.height == plain.height + 6
+        // Across the middle of the I: its stroke is 6 pixels wider.
+        let thin = solid(font.draw(glyphs[0], plain)?, plain)
+        let thick = solid(font.draw_outline(glyphs[0], grown, 3.0)?, grown)
+        assert thin > 0 && thick == thin + 6
+        assert font.outline_box(glyphs[1], 3.0) == Box {} && font.box_of(glyphs[1]).width > 0
+    }
+}
