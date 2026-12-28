@@ -4,6 +4,9 @@ namespace meadow
 
 priv const SHEET: str = "examples/slime/slime.png"
 
+/// How loud the music is, compared with the sounds.
+priv const MUSIC: f32 = 0.6
+
 /// What happened since the last frame.
 @derive(Copy)
 priv struct Input { quit: bool = false, again: bool = false, mute: bool = false }
@@ -69,6 +72,7 @@ priv fn play(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } 
     defer sdl3.Speaker.close(move speaker)
     let sounds = Sounds.new()
     let loudness: f32 = 1.0
+    speaker.start_music(compose(), .Stereo, volume: MUSIC)?
 
     let world = World.new()
     let scene = vein2d.Scene.new()
@@ -95,7 +99,10 @@ priv fn play(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } 
         let seconds = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
         previous = now
 
-        if input.mute { loudness = 1.0 - loudness }
+        if input.mute {
+            loudness = 1.0 - loudness
+            speaker.set_music_volume(MUSIC * loudness)?
+        }
         if input.again {
             world.restart()
             view.restart(scene, mut motions)

@@ -1,0 +1,76 @@
+/// The game's music, computed like its sounds.
+namespace meadow
+
+/// Seconds per eighth note, and eighth notes in the whole piece: eight bars.
+priv const EIGHTH: f32 = 0.3
+priv const LENGTH: u64 = 64
+
+/// Two bars to each chord, as steps of a twelfth of an octave above the lowest C.
+priv const CHORDS: [[f32; 4]; 4] = [[0.0, 16.0, 19.0, 23.0], [9.0, 16.0, 19.0, 24.0], [5.0, 16.0, 21.0, 24.0], [7.0, 14.0, 21.0, 23.0]]
+
+/// The melody, one step per eighth note. Negative for a rest.
+priv const MELODY: [f32; 64] = [
+    28.0, -1.0, 31.0, -1.0, 35.0, 31.0, -1.0, 28.0, -1.0, 26.0, 28.0, -1.0, -1.0, -1.0, -1.0, -1.0,
+    28.0, -1.0, 31.0, -1.0, 36.0, 35.0, -1.0, 31.0, -1.0, 28.0, 31.0, -1.0, -1.0, -1.0, -1.0, -1.0,
+    33.0, -1.0, 36.0, -1.0, 40.0, 36.0, -1.0, 33.0, -1.0, 31.0, 33.0, -1.0, -1.0, 28.0, -1.0, -1.0,
+    26.0, -1.0, 31.0, -1.0, 35.0, 33.0, -1.0, 31.0, -1.0, 26.0, 31.0, -1.0, -1.0, -1.0, 26.0, -1.0,
+]
+
+priv fn frequency(step: f32) -> f32 { 130.81 * std.f32.pow(2.0, step / 12.0) }
+
+/// How one note sounds. `pan` goes from 0, left, to 1, right.
+@derive(Copy)
+priv struct Note { step: f32, seconds: f32, rise: f32, fade: f32, volume: f32, pan: f32 }
+
+/// Adds a note to the stereo samples `out`, starting with an eighth note of the piece. What rings on
+/// after the end goes to the beginning, so that the piece can go round without a seam.
+priv fn add_note(mut out: Vec<f32>, eighth: u64, n: Note) {
+    let rate = sdl3.SAMPLE_RATE.to_f32()
+    let frames = out.len() / 2
+    let turn = TURN * frequency(n.step) / rate
+    let phase: f32 = 0.0
+    let at = (eighth.to_f32() * EIGHTH * rate).to_u64() % frames
+    for i in 0..(n.seconds * rate).to_u64() {
+        let t = i.to_f32() / rate
+        let edge = std.num.min(std.num.min(t / n.rise, (n.seconds - t) / 0.3), 1.0)
+        let x = (std.f32.sin(phase) + 0.2 * std.f32.sin(phase * 2.0)) * edge * std.f32.exp(-n.fade * t) * n.volume
+        out[at * 2] += x * (1.0 - n.pan)
+        out[at * 2 + 1] += x * n.pan
+        phase += turn
+        if phase > TURN { phase -= TURN }
+        at += 1
+        if at == frames { at = 0 }
+    }
+}
+
+/// Stereo samples of the piece, for `sdl3.Speaker.start_music`.
+pub fn compose() -> Vec<f32> {
+    let frames = (LENGTH.to_f32() * EIGHTH * sdl3.SAMPLE_RATE.to_f32()).to_u64()
+    let out: Vec<f32> = Vec.filled(frames * 2, 0.0)
+    for i in 0..4u64 {
+        for j in 0..4u64 {
+            let step = CHORDS[i][j]
+            add_note(mut out, i * 16, Note { step, seconds: 5.2, rise: 0.5, fade: 0.0, volume: 0.045, pan: 0.2 + 0.2 * j.to_f32() })
+        }
+        // A soft bass on every half bar.
+        for k in 0..4u64 { add_note(mut out, i * 16 + k * 4, Note { step: CHORDS[i][0], seconds: 1.0, rise: 0.01, fade: 3.0, volume: 0.11, pan: 0.5 }) }
+    }
+    for i in 0..LENGTH {
+        if MELODY[i] >= 0.0 { add_note(mut out, i, Note { step: MELODY[i], seconds: 1.4, rise: 0.006, fade: 4.0, volume: 0.1, pan: if i % 4 < 2 { 0.35 } else { 0.65 } }) }
+    }
+    out
+}
+
+test "the music goes round without a seam and leaves room for the sounds" {
+    let m = compose()
+    assert m.len() == 1843200
+    let peak: f32 = 0.0
+    let step: f32 = 0.0
+    for i in 0..m.len() {
+        peak = std.num.max(peak, std.f32.abs(m[i]))
+        if i >= 2 { step = std.num.max(step, std.f32.abs(m[i] - m[i - 2])) }
+    }
+    assert peak > 0.1 && peak < 0.4
+    let seam = std.num.max(std.f32.abs(m[0] - m[m.len() - 2]), std.f32.abs(m[1] - m[m.len() - 1]))
+    assert seam <= step
+}
