@@ -7,7 +7,9 @@ early experimental stage.
 |---|---|
 | `vein2d` | Scene, transforms and batching. Pure Blood, no FFI. |
 | `vein2d.sdl` | Draws `vein2d` output with SDL3. |
+| `vein2d.text` | Turns text into `vein2d` labels with CoreText. macOS only. |
 | `sdl3` | Standalone SDL3 bindings. Knows nothing about `vein2d`. |
+| `coretext` | Standalone CoreText bindings for shaping and drawing glyphs. |
 
 ## Requirements
 
@@ -23,6 +25,7 @@ blood run sprites.main           # 10000 bouncing sprites
 blood run orbits.main            # planets and moons in a scene tree
 blood run drag.main              # cards to pick up with the mouse
 blood run slime.main             # sprite-sheet animation from a PNG
+blood run text.main              # Japanese, emoji and a changing counter
 
 # Without waiting for the display, and with frame times printed at the end:
 blood build sprites.main -o build/sprites && ./build/sprites 100000 600
@@ -36,3 +39,5 @@ blood build sprites.main -o build/sprites && ./build/sprites 100000 600
   `sdl3` alone, doesn't.
 - A group's alpha multiplies into each sprite, so overlapping sprites in a faded group show through
   each other.
+- Text doesn't wrap by itself, and glyphs stay in memory until their font is closed.
+- Text is sharp at the size its font was opened with; scaling a node up blurs it.

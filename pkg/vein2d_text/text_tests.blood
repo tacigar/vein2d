@@ -1,0 +1,96 @@
+namespace vein2d.text
+
+test "shelves fill a row, then start the next one below the tallest box" {
+    let s = empty_shelves(10)
+    assert place(mut s, 4, 3) == .Some((0, 0))
+    assert place(mut s, 6, 5) == .Some((4, 0))
+    assert place(mut s, 1, 5) == .Some((0, 5))
+    assert place(mut s, 9, 6) == .None
+    assert place(mut s, 9, 5) == .Some((1, 5))
+    assert place(mut s, 1, 1) == .None
+    assert place(mut s, 11, 1) == .None
+}
+
+priv const SIZE: u32 = 128
+
+/// Draws `label` at the top left of a black square and returns the pixels.
+priv fn render(mut r: vein2d.sdl.Renderer, label: vein2d.Label) -> Vec<u8> needs { sdl3.Sdl } fails { sdl3.Error } {
+    let scene = vein2d.Scene.new()
+    let _ = scene.add(scene.root(), vein2d.Node { label: .Some(label.clone()) })
+    let list = vein2d.DrawList.new()
+    scene.draw(mut list)
+    r.draw_offscreen(SIZE, SIZE, vein2d.Color { r: 0.0, g: 0.0, b: 0.0 }, list)?
+}
+
+/// The brightest red, green and blue in the columns `from..to`.
+priv fn brightest(pixels: [u8], from: u64, to: u64) -> (u8, u8, u8) {
+    let (r, g, b): (u8, u8, u8) = (0, 0, 0)
+    for y in 0..SIZE.to_u64() {
+        for x in from..to {
+            let i = (y * SIZE.to_u64() + x) * 4
+            r = std.num.max(r, pixels[i])
+            g = std.num.max(g, pixels[i + 1])
+            b = std.num.max(b, pixels[i + 2])
+        }
+    }
+    (r, g, b)
+}
+
+@target(os: "macos")
+test "a label shows its color inside its width and nothing beyond" {
+    provide { sdl3.Sdl, coretext.CoreText } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = vein2d.sdl.Renderer.new(sdl3.Device.open(true)?, sdl3.RGBA8, .Linear)?
+        defer vein2d.sdl.Renderer.close(move r)
+        let font = Font.system(32.0, 1.0)?
+        defer Font.close(move font, mut r)
+
+        let label = font.label(mut r, "血HI", color: vein2d.Color { r: 1.0, g: 0.0, b: 0.0 })?
+        assert label.parts.len() == 3 && label.width < 110.0
+        let pixels = render(mut r, label)?
+        assert brightest(pixels, 0, label.width.to_u64()) == (255, 0, 0)
+        assert brightest(pixels, label.width.to_u64() + 2, SIZE.to_u64()) == (0, 0, 0)
+    }
+}
+
+@target(os: "macos")
+test "glyphs are drawn once, lines stack, and density only sharpens" {
+    provide { sdl3.Sdl, coretext.CoreText } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = vein2d.sdl.Renderer.new(sdl3.Device.open(true)?, sdl3.RGBA8, .Linear)?
+        defer vein2d.sdl.Renderer.close(move r)
+        let font = Font.system(20.0, 1.0)?
+        defer Font.close(move font, mut r)
+        let one = font.label(mut r, "abc", .{})?
+        assert font.cuts.len() == 3
+        let two = font.label(mut r, "abc abc\ncab", align: .Right)?
+        assert font.cuts.len() == 3 && font.pages.len() == 1
+        assert two.height == one.height * 2.0 && two.parts.len() == 9
+        // The short second line ends where the long first one does.
+        let first_end = two.parts[5]
+        let second_end = two.parts[8]
+        assert second_end.y > first_end.y && second_end.x > two.width / 2.0
+        assert font.label(mut r, "", .{})?.parts.is_empty()
+
+        let sharp = Font.system(20.0, 2.0)?
+        defer Font.close(move sharp, mut r)
+        let same = sharp.label(mut r, "abc", .{})?
+        assert std.f32.abs(same.width - one.width) < 2.0 && std.f32.abs(same.height - one.height) < 2.0
+    }
+}
+
+@target(os: "macos")
+test "a glyph larger than a page gets a page that fits" {
+    provide { sdl3.Sdl, coretext.CoreText } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = vein2d.sdl.Renderer.new(sdl3.Device.open(true)?, sdl3.RGBA8, .Linear)?
+        defer vein2d.sdl.Renderer.close(move r)
+        let font = Font.system(1500.0, 1.0)?
+        defer Font.close(move font, mut r)
+        assert font.label(mut r, "MW", .{})?.parts.len() == 2
+        assert font.pages.len() == 2 && font.pages[0].texture.width > 1024.0
+    }
+}

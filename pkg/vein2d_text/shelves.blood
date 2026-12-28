@@ -1,0 +1,21 @@
+namespace vein2d.text
+
+/// Packs boxes into a square page in rows, left to right and top to bottom. Glyphs of one font are
+/// about the same height, so little is wasted.
+@derive(Copy)
+priv struct Shelves { size: u32, x: u32, y: u32, row: u32 }
+
+priv fn empty_shelves(size: u32) -> Shelves { Shelves { size, x: 0, y: 0, row: 0 } }
+
+/// The top left of a free `width` by `height` box, or `.None` when the page is full.
+priv fn place(mut s: Shelves, width: u32, height: u32) -> Option<(u32, u32)> {
+    if width > s.size || height > s.size { return .None }
+    let fits = width <= s.size - s.x
+    let x = if fits { s.x } else { 0 }
+    let y = if fits { s.y } else { s.y + s.row }
+    if height > s.size - y { return .None }
+    s.row = if fits { std.num.max(s.row, height) } else { height }
+    s.x = x + width
+    s.y = y
+    .Some((x, y))
+}

@@ -1,0 +1,131 @@
+/// Text for `vein2d` scenes. Each glyph is drawn once into a shared texture, so changing a label
+/// often is cheap and a label usually draws in one batch.
+namespace vein2d.text
+
+@derive(Copy, Eq, Show)
+pub enum Align { Left, Center, Right }
+
+@derive(Copy)
+pub struct Style {
+    color: vein2d.Color = vein2d.Color {}
+    /// How lines of different length line up.
+    align: Align = .Left
+}
+
+/// Smallest page. Larger glyphs get a page of their own size.
+priv const PAGE_SIZE: u32 = 1024
+
+@derive(Copy)
+priv struct Page { texture: vein2d.Texture, free: Shelves }
+
+/// A glyph's place in a page, and its offset from the pen position, in pixels.
+@derive(Copy)
+priv struct Cut { page: u64, x: u32, y: u32, area: coretext.Box }
+
+/// A font at one size, with the glyphs drawn so far. It works only with the renderer it was used
+/// with first. Glyphs stay until `close`.
+pub linear struct Font {
+    priv glyphs: coretext.Font
+    /// Pixels per point.
+    priv density: f32
+    priv cuts: Map<u64, Cut>
+    priv pages: Vec<Page>
+}
+
+priv fn wrap(move glyphs: coretext.Font, density: f32) -> Font {
+    Font { glyphs, density, cuts: Map.new(), pages: [] }
+}
+
+/// The system's interface font. `size` is in points; `density` is `Window.pixel_density`, which
+/// keeps text sharp. Reopen the font if the density changes.
+pub fn Font.system(size: f32, density: f32) -> Font needs { coretext.CoreText } fails { coretext.Error } {
+    wrap(coretext.Font.system(size * density)?, density)
+}
+
+/// A font from the bytes of a TrueType or OpenType file, otherwise like `system`.
+pub fn Font.from_data(bytes: [u8], size: f32, density: f32) -> Font needs { coretext.CoreText } fails { coretext.Error } {
+    wrap(coretext.Font.from_data(bytes, size * density)?, density)
+}
+
+/// Releases the font's textures too, so labels made from it can't be drawn any more.
+pub fn Font.close(move f: Font, mut r: vein2d.sdl.Renderer) needs { coretext.CoreText, sdl3.Sdl } {
+    let Font { glyphs, pages, .. } = move f
+    for page in pages { r.release_texture(page.texture.id) }
+    coretext.Font.close(move glyphs)
+}
+
+/// Lays out `text`, starting a new line at each `\n`. Long lines don't wrap. Set the result as a
+/// node's `label`.
+pub fn Font.label(mut f: Font, mut r: vein2d.sdl.Renderer, text: str, style: Style) -> vein2d.Label needs { coretext.CoreText, sdl3.Sdl } fails { sdl3.Error, coretext.Error } {
+    let metrics = f.glyphs.metrics()
+    let ascent = std.f32.ceil(metrics.ascent)
+    let line_height = ascent + std.f32.ceil(metrics.descent + metrics.leading)
+
+    let lines: Vec<coretext.Line> = []
+    let width: f32 = 0.0
+    for line in text.split("\n") {
+        let shaped = f.glyphs.shape(line)?
+        width = std.num.max(width, std.f32.ceil(shaped.width))
+        lines.push(move shaped)
+    }
+
+    let parts: Vec<vein2d.Placed> = []
+    for i in 0..lines.len() {
+        let slack = width - lines[i].width
+        let start = match style.align { .Left => 0.0, .Center => slack / 2.0, .Right => slack }
+        let baseline = i.to_f32() * line_height + ascent
+        for glyph in lines[i].glyphs {
+            let .Some(cut) = f.cut(mut r, glyph)? else { continue }
+            let sprite = f.pages[cut.page].texture.part(vein2d.Rect {
+                x: cut.x.to_f32()
+                y: cut.y.to_f32()
+                w: cut.area.width.to_f32()
+                h: cut.area.height.to_f32()
+            })
+            // Whole pixels, so that glyphs aren't blurred by falling between them.
+            let x = std.f32.round(start + glyph.x) + cut.area.left.to_f32()
+            let y = std.f32.round(baseline - glyph.y) - cut.area.top.to_f32()
+            parts.push(vein2d.Placed {
+                sprite: vein2d.Sprite {
+                    width: sprite.width / f.density
+                    height: sprite.height / f.density
+                    anchor_x: 0.0
+                    anchor_y: 0.0
+                    tint: style.color
+                    ..sprite
+                }
+                x: x / f.density
+                y: y / f.density
+            })
+        }
+    }
+    vein2d.Label { parts, width: width / f.density, height: lines.len().to_f32() * line_height / f.density }
+}
+
+/// Finds the glyph in the pages, drawing it first if it is new. `.None` for glyphs that show
+/// nothing.
+priv fn Font.cut(mut f: Font, mut r: vein2d.sdl.Renderer, glyph: coretext.Glyph) -> Option<Cut> needs { coretext.CoreText, sdl3.Sdl } fails { sdl3.Error, coretext.Error } {
+    let key = (glyph.font.to_u64() << 32) | glyph.id.to_u64()
+    if f.cuts.lookup(key) is .Some(known) { return .Some(known) }
+    let area = f.glyphs.box_of(glyph)
+    if area.width == 0 || area.height == 0 { return .None }
+    let pixels = f.glyphs.draw(glyph, area)?
+    let (page, x, y) = f.reserve(mut r, area.width, area.height)?
+    r.update_premultiplied(f.pages[page].texture.id, x, y, area.width, area.height, pixels)?
+    let cut = Cut { page, x, y, area }
+    f.cuts.insert(key, cut)
+    .Some(cut)
+}
+
+/// Room for a glyph on the last page, or on a new one.
+priv fn Font.reserve(mut f: Font, mut r: vein2d.sdl.Renderer, width: u32, height: u32) -> (u64, u32, u32) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let last = f.pages.len()
+    if last > 0 && place(mut f.pages[last - 1].free, width, height) is .Some((x, y)) { return (last - 1, x, y) }
+    let size = std.num.max(PAGE_SIZE, std.num.max(width, height))
+    let blank: Vec<u8> = Vec.filled(size.to_u64() * size.to_u64() * 4, 0)
+    let texture = r.add_premultiplied(size, size, blank)?
+    let free = empty_shelves(size)
+    let _ = place(mut free, width, height)
+    f.pages.push(Page { texture, free })
+    (last, 0, 0)
+}

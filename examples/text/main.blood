@@ -1,0 +1,83 @@
+/// Shows text until the window closes or Escape is pressed. An optional argument stops after that
+/// many frames.
+namespace text
+
+priv fn keep_running() -> bool needs { sdl3.Sdl } {
+    while sdl3.poll_event() is .Some(event) {
+        match event {
+            .Quit => return false
+            .KeyDown { key } if key == sdl3.KEY_ESCAPE => return false
+            _ => {}
+        }
+    }
+    true
+}
+
+priv fn centered(move label: vein2d.Label) -> Option<vein2d.Label> {
+    .Some(vein2d.Label { anchor_x: 0.5, anchor_y: 0.5, ..label })
+}
+
+priv fn run(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } {
+    sdl3.init()?
+    defer sdl3.quit()
+    let window = vein2d.sdl.Window.open("vein2d: text", 800, 500, .Linear)?
+    defer vein2d.sdl.Window.close(move window)
+    let density = window.pixel_density()
+    let large = vein2d.text.Font.system(64.0, density)?
+    defer vein2d.text.Font.close(move large, mut window.renderer)
+    let small = vein2d.text.Font.system(22.0, density)?
+    defer vein2d.text.Font.close(move small, mut window.renderer)
+
+    let scene = vein2d.Scene.new()
+    let root = scene.root()
+    let title = large.label(mut window.renderer, "vein2d 🩸", color: vein2d.Color { r: 1.0, g: 0.45, b: 0.45 })?
+    let _ = scene.add(root, vein2d.Node { x: 400.0, y: 110.0, label: centered(move title) })
+    let body = small.label(
+        mut window.renderer,
+        "Bloodで書いた2Dグラフィックライブラリ\nAVATAR Wave office — kerning\nمرحبا · Привет · 안녕하세요",
+        align: .Center,
+    )?
+    let _ = scene.add(root, vein2d.Node { x: 400.0, y: 240.0, label: centered(move body) })
+    let turning = scene.add(root, vein2d.Node { x: 640.0, y: 400.0 })
+    let spin = small.label(mut window.renderer, "回転もできる", color: vein2d.Color { r: 0.5, g: 0.9, b: 1.0 })?
+    let _ = scene.add(turning, vein2d.Node { label: centered(move spin) })
+    let counter = scene.add(root, vein2d.Node { x: 60.0, y: 385.0 })
+
+    let list = vein2d.DrawList.new()
+    let start = sdl3.ticks_ns()
+    let frames: u64 = 0
+    while frames < max_frames && keep_running() {
+        let ms = (sdl3.ticks_ns() - start) / 1000000
+        let count = small.label(mut window.renderer, "フレーム ${frames}", color: vein2d.Color { r: 0.8, g: 0.8, b: 0.5 })?
+        scene.update(counter) { mut n => n.label = .Some(count.clone()) }
+        scene.update(turning) { mut n => n.rotation = 0.3 * std.f32.sin(ms.to_f32() / 700.0) }
+        list.clear()
+        scene.draw(mut list)
+        let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.13 }, list)?
+        frames += 1
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sdl3.Sdl, coretext.CoreText } {
+        let args = std.os.args()
+        let max_frames = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { std.u64.MAX }
+        if max_frames == 0 {
+            std.sys.Stdio.eprintln("usage: text [FRAMES]")
+            return 2
+        }
+        try {
+            run(max_frames)?
+            0
+        } catch {
+            sdl3.Error { message } => {
+                std.sys.Stdio.eprintln("SDL: $message")
+                1
+            }
+            coretext.Error.BadFont | coretext.Error.Failed => {
+                std.sys.Stdio.eprintln("CoreText couldn't make the text")
+                1
+            }
+        }
+    }
+}

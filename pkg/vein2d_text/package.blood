@@ -1,0 +1,11 @@
+/// `vein2d.text`: turns text into `vein2d.Label`s, using CoreText for the glyphs. macOS only.
+Package {
+    name: "vein2d.text"
+    caps: []
+    deps: [
+        Dep { name: "coretext", allow_ffi: true },
+        Dep { name: "sdl3", allow_ffi: true },
+        Dep { name: "vein2d" },
+        Dep { name: "vein2d.sdl", allow_ffi: true },
+    ]
+}

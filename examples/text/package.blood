@@ -1,0 +1,12 @@
+/// Text in several scripts, with a counter that changes every frame.
+Package {
+    name: "text"
+    entry: "text.main"
+    deps: [
+        Dep { name: "coretext", allow_ffi: true },
+        Dep { name: "sdl3", allow_ffi: true },
+        Dep { name: "vein2d" },
+        Dep { name: "vein2d.sdl", allow_ffi: true },
+        Dep { name: "vein2d.text", allow_ffi: true },
+    ]
+}
