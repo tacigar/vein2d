@@ -1,0 +1,77 @@
+namespace sdl3
+
+priv const SHADER: str = """
+#include <metal_stdlib>
+using namespace metal;
+struct In { float2 pos [[attribute(0)]]; float4 color [[attribute(1)]]; };
+struct Out { float4 pos [[position]]; float4 color; };
+vertex Out vs(In in [[stage_in]]) { return { float4(in.pos, 0.0, 1.0), in.color }; }
+fragment float4 fs(Out in [[stage_in]]) { return in.color; }
+"""
+
+priv fn pixel(pixels: [u8], width: u64, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let i = (y * width + x) * 4
+    (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3])
+}
+
+@target(os: "macos")
+test "a triangle covers its own pixels and leaves the rest cleared" {
+    provide { Sdl } {
+        init()?
+        defer quit()
+        let device = Device.open(true)?
+        defer Device.close(move device)
+
+        let vs = device.create_shader(SHADER, c"vs", .Vertex)?
+        defer device.release_shader(move vs)
+        let fs = device.create_shader(SHADER, c"fs", .Fragment)?
+        defer device.release_shader(move fs)
+        let pipeline = device.create_pipeline(vs, fs, RGBA8, 24, [
+            VertexAttribute { location: 0, format: FLOAT2, offset: 0 },
+            VertexAttribute { location: 1, format: FLOAT4, offset: 8 },
+        ])?
+        defer device.release_pipeline(move pipeline)
+
+        // Covers the lower-left half of the target, in solid red.
+        let buffer = device.create_vertex_buffer([
+            -1.0, -1.0, 1.0, 0.0, 0.0, 1.0,
+            1.0, -1.0, 1.0, 0.0, 0.0, 1.0,
+            -1.0, 1.0, 1.0, 0.0, 0.0, 1.0,
+        ])?
+        defer device.release_buffer(move buffer)
+        let texture = device.create_target_texture(64, 64)?
+        defer device.release_texture(move texture)
+
+        let commands = device.commands()?
+        let pass = commands.begin_pass(texture.target(), Color { r: 0.0, g: 0.0, b: 1.0 }) catch { e => {
+            commands.submit()?
+            fail e
+        } }
+        pass.bind_pipeline(pipeline)
+        pass.bind_vertex_buffer(buffer)
+        pass.draw(3)
+        RenderPass.end(move pass)
+        Commands.submit(move commands)?
+
+        let pixels = device.read_pixels(texture, 64, 64)?
+        assert pixel(pixels, 64, 8, 56) == (255, 0, 0, 255)
+        assert pixel(pixels, 64, 56, 8) == (0, 0, 255, 255)
+    }
+}
+
+@target(os: "macos")
+test "a shader that doesn't compile fails with SDL's message" {
+    provide { Sdl } {
+        init()?
+        defer quit()
+        let device = Device.open(false)?
+        defer Device.close(move device)
+        match try device.create_shader("not metal", c"vs", .Vertex) {
+            .Ok(s) => {
+                device.release_shader(move s)
+                assert false
+            }
+            .Err(e) => assert !e.message.is_empty()
+        }
+    }
+}

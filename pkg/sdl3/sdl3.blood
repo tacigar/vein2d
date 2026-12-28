@@ -1,0 +1,267 @@
+/// SDL3 windows, events and GPU rendering.
+///
+/// Owned SDL objects are `linear`: the compiler refuses a program that forgets to release one.
+/// Every function needs `Sdl`, which the root supplies with `provide { sdl3.Sdl }`. SDL requires
+/// windows and events to stay on the main thread.
+namespace sdl3
+
+/// The message from `SDL_GetError`.
+@derive(Eq, Show)
+pub struct Error { message: str }
+
+@repr(transparent) pub linear struct Window { priv raw: u64 }
+@repr(transparent) pub linear struct Device { priv raw: u64 }
+@repr(transparent) pub linear struct Shader { priv raw: u64 }
+@repr(transparent) pub linear struct Pipeline { priv raw: u64 }
+@repr(transparent) pub linear struct Buffer { priv raw: u64 }
+@repr(transparent) pub linear struct Texture { priv raw: u64 }
+@repr(transparent) pub linear struct Commands { priv raw: u64 }
+@repr(transparent) pub linear struct RenderPass { priv raw: u64 }
+
+/// Something a render pass can draw into. It doesn't own the texture: a window's target is valid
+/// only until its `Commands` are submitted, and a texture's only until the texture is released.
+@derive(Copy)
+pub struct Target { priv raw: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum Event {
+    Quit
+    KeyDown { key: u32 }
+    /// An event this binding doesn't decode yet; `kind` is the `SDL_EventType` value.
+    Other { kind: u32 }
+}
+
+pub const KEY_ESCAPE: u32 = 27
+
+@derive(Copy, Eq, Show)
+pub enum Stage { Vertex, Fragment }
+
+@derive(Copy, Eq, Show)
+pub struct Color { r: f32, g: f32, b: f32, a: f32 = 1.0 }
+
+/// One input of the vertex shader, read from vertex buffer slot 0.
+@repr(C) @derive(Copy)
+pub struct VertexAttribute {
+    location: u32
+    /// `FLOAT2` or `FLOAT4`.
+    format: u32
+    /// Bytes from the start of the vertex.
+    offset: u32
+}
+
+pub const FLOAT2: u32 = 10
+pub const FLOAT4: u32 = 12
+
+/// `SDL_GPUTextureFormat` for offscreen textures: 8-bit RGBA.
+pub const RGBA8: u32 = 4
+
+priv const INIT_VIDEO: u32 = 32
+priv const WINDOW_RESIZABLE: u64 = 0x20
+priv const WINDOW_HIGH_PIXEL_DENSITY: u64 = 0x2000
+priv const SHADER_FORMAT_MSL: u32 = 16
+priv const BUFFER_USAGE_VERTEX: u32 = 1
+priv const EVENT_QUIT: u32 = 0x100
+priv const EVENT_KEY_DOWN: u32 = 0x300
+
+/// Mirrors `bsdl_event` in shim.c.
+@repr(C) @derive(Copy)
+priv struct RawEvent { kind: u32, key: u32 }
+
+/// The C functions. They are private, so other packages can only provide this service and must go
+/// through the wrappers below. Releasing functions take the raw pointer because passing a linear
+/// value to C doesn't count as consuming it.
+pub extern service Sdl {
+    priv fn raw_init(flags: u32) -> bool = "SDL_Init"
+    priv fn raw_quit() = "SDL_Quit"
+    priv fn raw_error() -> std.ffi.CStr = "SDL_GetError"
+    priv fn raw_poll_event(mut out: RawEvent) -> bool = "bsdl_poll_event"
+
+    priv fn raw_create_window(title: std.ffi.CStr, w: i32, h: i32, flags: u64) -> Option<Window> = "SDL_CreateWindow"
+    priv fn raw_destroy_window(w: u64) = "SDL_DestroyWindow"
+
+    priv fn raw_create_device(formats: u32, debug: bool, driver: Option<std.ffi.CStr>) -> Option<Device> = "SDL_CreateGPUDevice"
+    priv fn raw_destroy_device(d: u64) = "SDL_DestroyGPUDevice"
+    priv fn raw_wait_idle(d: Device) -> bool = "SDL_WaitForGPUIdle"
+    priv fn raw_claim_window(d: Device, w: Window) -> bool = "SDL_ClaimWindowForGPUDevice"
+    priv fn raw_release_window(d: Device, w: Window) = "SDL_ReleaseWindowFromGPUDevice"
+    priv fn raw_window_format(d: Device, w: Window) -> u32 = "SDL_GetGPUSwapchainTextureFormat"
+
+    priv fn raw_create_shader(d: Device, code: [u8], entry: std.ffi.CStr, format: u32, stage: u32, samplers: u32, uniform_buffers: u32) -> Option<Shader> = "bsdl_create_shader"
+    priv fn raw_release_shader(d: Device, s: u64) = "SDL_ReleaseGPUShader"
+    priv fn raw_create_pipeline(d: Device, vertex: Shader, fragment: Shader, color_format: u32, stride: u32, attributes: [VertexAttribute]) -> Option<Pipeline> = "bsdl_create_pipeline"
+    priv fn raw_release_pipeline(d: Device, p: u64) = "SDL_ReleaseGPUGraphicsPipeline"
+    priv fn raw_create_buffer(d: Device, usage: u32, size: u32) -> Option<Buffer> = "bsdl_create_buffer"
+    priv fn raw_upload_floats(d: Device, b: Buffer, data: [f32]) -> bool = "bsdl_upload_floats"
+    priv fn raw_release_buffer(d: Device, b: u64) = "SDL_ReleaseGPUBuffer"
+    priv fn raw_create_target_texture(d: Device, format: u32, w: u32, h: u32) -> Option<Texture> = "bsdl_create_target_texture"
+    priv fn raw_read_pixels(d: Device, t: Texture, w: u32, h: u32, mut out: [u8]) -> bool = "bsdl_read_pixels"
+    priv fn raw_release_texture(d: Device, t: u64) = "SDL_ReleaseGPUTexture"
+
+    priv fn raw_acquire_commands(d: Device) -> Option<Commands> = "SDL_AcquireGPUCommandBuffer"
+    priv fn raw_acquire_swapchain(c: Commands, w: Window, mut out: u64) -> bool = "bsdl_acquire_swapchain"
+    priv fn raw_submit(c: u64) -> bool = "SDL_SubmitGPUCommandBuffer"
+    priv fn raw_begin_render_pass(c: Commands, target: u64, r: f32, g: f32, b: f32, a: f32) -> Option<RenderPass> = "bsdl_begin_render_pass"
+    priv fn raw_end_render_pass(p: u64) = "SDL_EndGPURenderPass"
+    priv fn raw_bind_pipeline(p: RenderPass, pipeline: Pipeline) = "SDL_BindGPUGraphicsPipeline"
+    priv fn raw_bind_vertex_buffer(p: RenderPass, b: Buffer) = "bsdl_bind_vertex_buffer"
+    priv fn raw_draw(p: RenderPass, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32) = "SDL_DrawGPUPrimitives"
+}
+
+priv fn last_error() -> Error needs { Sdl } {
+    Error { message: Sdl.raw_error().to_str() ?? "SDL error message is not UTF-8" }
+}
+
+priv fn check(ok: bool) needs { Sdl } fails { Error } {
+    if !ok { fail last_error() }
+}
+
+priv fn created<T: ?Discard>(move handle: Option<T>) -> T needs { Sdl } fails { Error } {
+    match move handle {
+        .Some(h) => h
+        .None => fail last_error()
+    }
+}
+
+/// Starts SDL's video subsystem. Pair it with `quit`.
+pub fn init() needs { Sdl } fails { Error } { check(Sdl.raw_init(INIT_VIDEO))? }
+
+pub fn quit() needs { Sdl } { Sdl.raw_quit() }
+
+/// The next waiting event, or `.None` once the queue is empty.
+pub fn poll_event() -> Option<Event> needs { Sdl } {
+    let raw = RawEvent { kind: 0, key: 0 }
+    if !Sdl.raw_poll_event(mut raw) { return .None }
+    if raw.kind == EVENT_QUIT { return .Some(.Quit) }
+    if raw.kind == EVENT_KEY_DOWN { return .Some(.KeyDown { key: raw.key }) }
+    .Some(.Other { kind: raw.kind })
+}
+
+/// Opens a resizable window. The size is in points, so a Retina display has more pixels.
+pub fn Window.open(title: str, width: i32, height: i32) -> Window needs { Sdl } fails { Error } {
+    let handle = provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(title) catch { std.Malformed { .. } => fail Error { message: "window title contains a NUL" } }
+        Sdl.raw_create_window(text, width, height, WINDOW_RESIZABLE | WINDOW_HIGH_PIXEL_DENSITY)
+    }
+    created(move handle)?
+}
+
+pub fn Window.close(move w: Window) needs { Sdl } {
+    let Window { raw } = move w
+    Sdl.raw_destroy_window(raw)
+}
+
+/// Opens the GPU. Only Metal is supported for now, because shaders are MSL source.
+/// `debug` turns on SDL's API validation.
+pub fn Device.open(debug: bool) -> Device needs { Sdl } fails { Error } {
+    created(Sdl.raw_create_device(SHADER_FORMAT_MSL, debug, .None))?
+}
+
+/// Release everything made from the device, and any claimed window, first.
+pub fn Device.close(move d: Device) needs { Sdl } {
+    let Device { raw } = move d
+    Sdl.raw_destroy_device(raw)
+}
+
+pub fn Device.wait_idle(d: Device) needs { Sdl } fails { Error } { check(Sdl.raw_wait_idle(d))? }
+
+/// Lets the device draw into `w`. Pair it with `release_window`.
+pub fn Device.claim_window(d: Device, w: Window) needs { Sdl } fails { Error } {
+    check(Sdl.raw_claim_window(d, w))?
+}
+
+pub fn Device.release_window(d: Device, w: Window) needs { Sdl } { Sdl.raw_release_window(d, w) }
+
+/// The texture format that a pipeline drawing into `w` must use.
+pub fn Device.window_format(d: Device, w: Window) -> u32 needs { Sdl } { Sdl.raw_window_format(d, w) }
+
+/// Compiles one entry point of an MSL source file.
+pub fn Device.create_shader(d: Device, msl: str, entry: std.ffi.CStr, stage: Stage) -> Shader needs { Sdl } fails { Error } {
+    let stage_code: u32 = match stage { .Vertex => 0, .Fragment => 1 }
+    created(Sdl.raw_create_shader(d, std.bytes.of_str(msl), entry, SHADER_FORMAT_MSL, stage_code, 0, 0))?
+}
+
+pub fn Device.release_shader(d: Device, move s: Shader) needs { Sdl } {
+    let Shader { raw } = move s
+    Sdl.raw_release_shader(d, raw)
+}
+
+/// A triangle-list pipeline without blending. `stride` is the size of one vertex in bytes. The
+/// shaders can be released as soon as this returns.
+pub fn Device.create_pipeline(d: Device, vertex: Shader, fragment: Shader, color_format: u32, stride: u32, attributes: [VertexAttribute]) -> Pipeline needs { Sdl } fails { Error } {
+    created(Sdl.raw_create_pipeline(d, vertex, fragment, color_format, stride, attributes))?
+}
+
+pub fn Device.release_pipeline(d: Device, move p: Pipeline) needs { Sdl } {
+    let Pipeline { raw } = move p
+    Sdl.raw_release_pipeline(d, raw)
+}
+
+/// A vertex buffer holding `data`.
+pub fn Device.create_vertex_buffer(d: Device, data: [f32]) -> Buffer needs { Sdl } fails { Error } {
+    let b = created(Sdl.raw_create_buffer(d, BUFFER_USAGE_VERTEX, (data.len() * 4).to_u32()))?
+    if !Sdl.raw_upload_floats(d, b, data) {
+        let e = last_error()
+        d.release_buffer(move b)
+        fail e
+    }
+    b
+}
+
+pub fn Device.release_buffer(d: Device, move b: Buffer) needs { Sdl } {
+    let Buffer { raw } = move b
+    Sdl.raw_release_buffer(d, raw)
+}
+
+/// An `RGBA8` texture to render into, for drawing without a window.
+pub fn Device.create_target_texture(d: Device, width: u32, height: u32) -> Texture needs { Sdl } fails { Error } {
+    created(Sdl.raw_create_target_texture(d, RGBA8, width, height))?
+}
+
+pub fn Device.release_texture(d: Device, move t: Texture) needs { Sdl } {
+    let Texture { raw } = move t
+    Sdl.raw_release_texture(d, raw)
+}
+
+/// Waits for the GPU and returns the texture's RGBA bytes, top row first. `width` and `height`
+/// must be the texture's own size.
+pub fn Device.read_pixels(d: Device, t: Texture, width: u32, height: u32) -> Vec<u8> needs { Sdl } fails { Error } {
+    let out: Vec<u8> = Vec.filled(width.to_u64() * height.to_u64() * 4, 0)
+    check(Sdl.raw_read_pixels(d, t, width, height, mut out))?
+    out
+}
+
+pub fn Texture.target(t: Texture) -> Target { Target { raw: t.raw } }
+
+/// Starts recording GPU work. Finish with `Commands.submit`.
+pub fn Device.commands(d: Device) -> Commands needs { Sdl } fails { Error } {
+    created(Sdl.raw_acquire_commands(d))?
+}
+
+/// Waits for the window's next image. `.None` means there is nothing to draw into, such as while
+/// the window is minimized; submit the commands anyway.
+pub fn Commands.window_target(c: Commands, w: Window) -> Option<Target> needs { Sdl } fails { Error } {
+    let raw: u64 = 0
+    check(Sdl.raw_acquire_swapchain(c, w, mut raw))?
+    if raw == 0 { .None } else { .Some(Target { raw }) }
+}
+
+pub fn Commands.submit(move c: Commands) needs { Sdl } fails { Error } {
+    let Commands { raw } = move c
+    check(Sdl.raw_submit(raw))?
+}
+
+/// Clears `target` and starts drawing into it. Finish with `RenderPass.end`.
+pub fn Commands.begin_pass(c: Commands, target: Target, clear: Color) -> RenderPass needs { Sdl } fails { Error } {
+    created(Sdl.raw_begin_render_pass(c, target.raw, clear.r, clear.g, clear.b, clear.a))?
+}
+
+pub fn RenderPass.bind_pipeline(p: RenderPass, pipeline: Pipeline) needs { Sdl } { Sdl.raw_bind_pipeline(p, pipeline) }
+
+pub fn RenderPass.bind_vertex_buffer(p: RenderPass, b: Buffer) needs { Sdl } { Sdl.raw_bind_vertex_buffer(p, b) }
+
+pub fn RenderPass.draw(p: RenderPass, vertices: u32) needs { Sdl } { Sdl.raw_draw(p, vertices, 1, 0, 0) }
+
+pub fn RenderPass.end(move p: RenderPass) needs { Sdl } {
+    let RenderPass { raw } = move p
+    Sdl.raw_end_render_pass(raw)
+}

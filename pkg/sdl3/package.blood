@@ -1,0 +1,15 @@
+/// `sdl3`: SDL3 bindings covering windows, events and the SDL_GPU API.
+/// Consumers need `Dep { name: "sdl3", allow_ffi: true }` and `provide { sdl3.Sdl }` at the root.
+Package {
+    name: "sdl3"
+    caps: []
+    ffi: Ffi {
+        symbols: ["SDL_*", "bsdl_*"]
+        macos: Link {
+            c_sources: ["shim.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror", "-I/opt/homebrew/include"]
+            libs: ["SDL3"]
+            ld_flags: ["-L/opt/homebrew/lib"]
+        }
+    }
+}
