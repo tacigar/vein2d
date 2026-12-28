@@ -1,2 +1,173 @@
-/// The SDL3 backend for `vein2d`.
+/// The SDL3 backend for `vein2d`: textures, and drawing a `vein2d.DrawList` into a window or a
+/// texture. The root provides `sdl3.Sdl` and calls `sdl3.init` before anything here.
 namespace vein2d.sdl
+
+// Each instance is one sprite; the six vertices of its two triangles come from the vertex id.
+// Textures hold premultiplied colors, so the tint is premultiplied here to match.
+priv const SHADER: str = """
+#include <metal_stdlib>
+using namespace metal;
+struct Instance {
+    float4 axes [[attribute(0)]];
+    float2 corner [[attribute(1)]];
+    float4 uv [[attribute(2)]];
+    float4 tint [[attribute(3)]];
+};
+struct Fragment { float4 pos [[position]]; float2 uv; float4 tint; };
+
+vertex Fragment vs(Instance in [[stage_in]], uint id [[vertex_id]],
+                   constant float4 &view [[buffer(0)]]) {
+    const uint corners[6] = { 0, 1, 2, 2, 1, 3 };
+    float2 c = float2(corners[id] & 1, corners[id] >> 1);
+    float2 p = in.axes.xy * c.x + in.axes.zw * c.y + in.corner;
+    Fragment out;
+    out.pos = float4(p.x / view.x * 2.0 - 1.0, 1.0 - p.y / view.y * 2.0, 0.0, 1.0);
+    out.uv = in.uv.xy + in.uv.zw * c;
+    out.tint = float4(in.tint.rgb * in.tint.a, in.tint.a);
+    return out;
+}
+
+fragment float4 fs(Fragment in [[stage_in]], texture2d<float> image [[texture(0)]],
+                   sampler image_sampler [[sampler(0)]]) {
+    return image.sample(image_sampler, in.uv) * in.tint;
+}
+"""
+
+priv const INITIAL_SPRITES: u64 = 1024
+
+/// Owns the GPU objects that every `vein2d` drawing needs, including the textures.
+pub linear struct Renderer {
+    priv device: sdl3.Device
+    priv pipeline: sdl3.Pipeline
+    priv sampler: sdl3.Sampler
+    priv stream: sdl3.StreamBuffer
+    priv textures: Vec<sdl3.Texture>
+}
+
+priv fn create_pipeline(device: sdl3.Device, color_format: u32) -> sdl3.Pipeline needs { sdl3.Sdl } fails { sdl3.Error } {
+    let vs = device.create_shader(SHADER, c"vs", .Vertex, uniform_buffers: 1)?
+    defer device.release_shader(move vs)
+    let fs = device.create_shader(SHADER, c"fs", .Fragment, textures: 1)?
+    defer device.release_shader(move fs)
+    let attributes = [
+        sdl3.VertexAttribute { location: 0, format: sdl3.FLOAT4, offset: 0 },
+        sdl3.VertexAttribute { location: 1, format: sdl3.FLOAT2, offset: 16 },
+        sdl3.VertexAttribute { location: 2, format: sdl3.FLOAT4, offset: 24 },
+        sdl3.VertexAttribute { location: 3, format: sdl3.FLOAT4, offset: 40 },
+    ]
+    device.create_pipeline(vs, fs, color_format, (vein2d.INSTANCE_FLOATS * 4).to_u32(), attributes, blend: true, per_instance: true)?
+}
+
+/// Takes over `device`, and closes it if this fails. `color_format` is the format of the targets
+/// to draw into.
+pub fn Renderer.new(move device: sdl3.Device, color_format: u32, filter: sdl3.Filter) -> Renderer needs { sdl3.Sdl } fails { sdl3.Error } {
+    errdefer sdl3.Device.close(move device)
+    let pipeline = create_pipeline(device, color_format)?
+    errdefer device.release_pipeline(move pipeline)
+    let sampler = device.create_sampler(filter)?
+    errdefer device.release_sampler(move sampler)
+    let stream = device.create_stream_buffer(INITIAL_SPRITES * vein2d.INSTANCE_FLOATS)?
+    Renderer { device, pipeline, sampler, stream, textures: Vec.new_linear() }
+}
+
+pub fn Renderer.close(move r: Renderer) needs { sdl3.Sdl } {
+    let Renderer { device, pipeline, sampler, stream, textures } = move r
+    textures.drain_with { move t => device.release_texture(move t) }
+    device.release_stream_buffer(move stream)
+    device.release_sampler(move sampler)
+    device.release_pipeline(move pipeline)
+    sdl3.Device.close(move device)
+}
+
+pub fn Renderer.device(r: Renderer) -> view sdl3.Device { r.device }
+
+/// Adds a texture of straight-alpha RGBA bytes, top row first. It lives as long as the renderer.
+pub fn Renderer.add_texture(mut r: Renderer, width: u32, height: u32, rgba: [u8]) -> vein2d.TextureId needs { sdl3.Sdl } fails { sdl3.Error } {
+    let texture = r.device.create_texture(width, height, premultiply(rgba))?
+    let index = r.textures.len_linear().to_u32()
+    r.textures.push_linear(move texture)
+    vein2d.TextureId { index }
+}
+
+/// Without this, filtering would mix the hidden color of transparent pixels into sprite edges.
+priv fn premultiply(rgba: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(rgba.len())
+    for i in 0..rgba.len() {
+        let alpha = if i % 4 == 3 { 255 } else { (rgba[i - i % 4 + 3]).to_u32() }
+        out.push(((rgba[i].to_u32() * alpha + 127) / 255).to_u8())
+    }
+    out
+}
+
+/// Records drawing `list` over a cleared `target`. `width` and `height` are the size of the target
+/// in the list's coordinates. Traps if a sprite's texture isn't from this renderer.
+pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Target, width: f32, height: f32, clear: vein2d.Color, list: vein2d.DrawList) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let data = list.instances()
+    if data.len() > r.stream.capacity() {
+        let bigger = r.device.create_stream_buffer(std.num.max(data.len(), r.stream.capacity() * 2))?
+        let old = std.mem.replace(mut r.stream, move bigger)
+        r.device.release_stream_buffer(move old)
+    }
+    commands.stream(r.device, r.stream, data)?
+    commands.vertex_uniforms([width, height, 0.0, 0.0])
+
+    let background = sdl3.Color { r: clear.r * clear.a, g: clear.g * clear.a, b: clear.b * clear.a, a: clear.a }
+    let pass = commands.begin_pass(target, background)?
+    pass.bind_pipeline(r.pipeline)
+    pass.bind_stream_buffer(r.stream)
+    let textures = r.textures.view_linear()
+    for batch in list.batches() {
+        pass.bind_texture(textures[batch.texture.index.to_u64()], r.sampler)
+        pass.draw_instances(6, batch.first, batch.count)
+    }
+    sdl3.RenderPass.end(move pass)
+}
+
+/// A window with its own renderer.
+pub linear struct Window { priv window: sdl3.Window, priv renderer: Renderer }
+
+/// Opens a resizable window of `width` by `height` points.
+pub fn Window.open(title: str, width: i32, height: i32, filter: sdl3.Filter) -> Window needs { sdl3.Sdl } fails { sdl3.Error } {
+    let window = sdl3.Window.open(title, width, height)?
+    errdefer sdl3.Window.close(move window)
+    let device = sdl3.Device.open(false)?
+    device.claim_window(window) catch { e => {
+        sdl3.Device.close(move device)
+        fail e
+    } }
+    let format = device.window_format(window)
+    let renderer = Renderer.new(move device, format, filter)?
+    Window { window, renderer }
+}
+
+pub fn Window.close(move w: Window) needs { sdl3.Sdl } {
+    let Window { window, renderer } = move w
+    renderer.device.release_window(window)
+    Renderer.close(move renderer)
+    sdl3.Window.close(move window)
+}
+
+pub fn Window.add_texture(mut w: Window, width: u32, height: u32, rgba: [u8]) -> vein2d.TextureId needs { sdl3.Sdl } fails { sdl3.Error } {
+    w.renderer.add_texture(width, height, rgba)?
+}
+
+/// Width and height in points, the coordinates that `draw` uses.
+pub fn Window.size(w: Window) -> (f32, f32) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let (width, height) = w.window.size()?
+    (width.to_f32(), height.to_f32())
+}
+
+/// Whether `draw` waits for the display, as it does by default.
+pub fn Window.set_vsync(w: Window, on: bool) needs { sdl3.Sdl } fails { sdl3.Error } {
+    w.renderer.device.set_vsync(w.window, on)?
+}
+
+/// Shows one frame. Does nothing while the window has nothing to draw into, such as minimized.
+pub fn Window.draw(mut w: Window, clear: vein2d.Color, list: vein2d.DrawList) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let (width, height) = w.size()?
+    let commands = w.renderer.device.commands()?
+    defer sdl3.Commands.submit(move commands)?
+    if commands.window_target(w.window)? is .Some(target) {
+        w.renderer.draw(commands, target, width, height, clear, list)?
+    }
+}
