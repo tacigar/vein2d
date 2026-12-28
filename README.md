@@ -8,6 +8,7 @@ early experimental stage.
 | `vein2d` | Scene, camera, motion, particles, transforms and batching. Pure Blood, no FFI. |
 | `vein2d.sdl` | Draws `vein2d` output with SDL3. |
 | `vein2d.text` | Turns text into `vein2d` labels with CoreText. macOS only. |
+| `vein2d.electron` | Puts `vein2d` views inside Electron windows, with a React component. |
 | `sdl3` | Standalone SDL3 bindings. Knows nothing about `vein2d`. Also plays sounds and looping music. |
 | `coretext` | Standalone CoreText bindings for shaping and drawing glyphs. |
 
@@ -54,6 +55,22 @@ tools/make-app meadow Meadow examples/meadow/icon.png examples/slime/slime.png
 
 builds `build/Meadow.app`, which brings SDL3 and its files along. It isn't signed with a developer
 account, so on another Mac the first start has to be allowed in the system settings.
+
+## Inside Electron
+
+[examples/electron](examples/electron) shows a native view next to and behind React elements. The view
+draws on a thread of its own and gets the mouse straight from macOS, so it stays smooth while the page's
+JavaScript is busy.
+
+- The Blood side is a package that exports `vein_view_run` and talks through `vein2d.electron.Host`.
+  `tools/make-electron-view PACKAGE` builds it.
+- The JavaScript side is `pkg/vein2d_electron/js`: `attachViews` for the main process, a preload script and
+  `<VeinView view="..." onMessage={...} />`. Both sides send each other texts.
+- The page has to be see-through where a view is, so the window needs `transparent: true`. A view is always
+  behind the page: `backdrop-filter` doesn't blur it, and it can't go between two elements.
+- Children of `VeinView` get the mouse instead of the view. Mark other things in front of it, such as
+  dialogs, with `data-vein-over`. The page gets every event too, and the view gets no keys.
+- A packaged app has to bring SDL3 along; nothing here does that yet.
 
 ## Before a push
 

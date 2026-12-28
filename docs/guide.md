@@ -341,4 +341,5 @@ Appleの開発者登録による署名はしていません。ほかのMacでは
 | `shuffle` | たくさんのものを並び替える |
 | `slime` | 画像のコマ送り |
 | `crowd` | 3600枚のカードを動き回る |
+| `electron` | Electronの窓の中で、Reactの画面と並べて表示する（`examples/electron/README.md`） |
 | `meadow` | 効果音とBGMつきの小さなゲーム。キーを押している間だけ歩く、カメラが追いかける、手前と奥の重なり |
