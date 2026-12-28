@@ -256,3 +256,45 @@ test "updates wait for the next frame, and those of a released texture are dropp
         assert pixel(p, 0, 3) == (0, 0, 255) && pixel(p, 3, 3) == (0, 0, 0)
     }
 }
+
+@target(os: "macos")
+test "clips cut sprites and shapes, also when turned, nested or rounded" {
+    provide { sdl3.Sdl } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = offscreen()?
+        defer Renderer.close(move r)
+        let white = r.add_texture(1, 1, [255, 255, 255, 255])?
+        let list = vein2d.DrawList.new()
+        let cover = vein2d.Sprite { texture: white.id, width: 64.0, height: 64.0 }
+        let middle = vein2d.Transform.at(16.0, 16.0)
+        let outer = vein2d.Clip { rect: vein2d.Rect { x: 4.0, y: 6.0, w: 20.0, h: 20.0 } }
+        assert list.push_clip(outer, vein2d.Transform {})
+        list.push(cover, middle)
+        let p = render(mut r, list)?
+        assert pixel(p, 4, 6) == (255, 255, 255) && pixel(p, 23, 25) == (255, 255, 255)
+        assert pixel(p, 3, 10) == (0, 0, 0) && pixel(p, 24, 10) == (0, 0, 0) && pixel(p, 10, 5) == (0, 0, 0) && pixel(p, 10, 26) == (0, 0, 0)
+
+        // The two overlap in x from 12 to 24.
+        list.clear()
+        assert list.push_clip(outer, vein2d.Transform {})
+        assert list.push_clip(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, w: 20.0, h: 32.0 } }, vein2d.Transform.at(12.0, 0.0))
+        list.push_shape(vein2d.Shape { width: 64.0, height: 64.0 }, middle)
+        let nested = render(mut r, list)?
+        assert pixel(nested, 12, 10) == (255, 255, 255) && pixel(nested, 23, 10) == (255, 255, 255)
+        assert pixel(nested, 11, 10) == (0, 0, 0) && pixel(nested, 24, 10) == (0, 0, 0) && pixel(nested, 14, 3) == (0, 0, 0)
+
+        // A diamond, then a circle.
+        list.clear()
+        let centered = vein2d.Rect { x: -8.0, y: -8.0, w: 16.0, h: 16.0 }
+        assert list.push_clip(.{ rect: centered }, vein2d.Transform.from_parts(16.0, 16.0, std.f32.PI / 4.0, 1.0, 1.0))
+        list.push(cover, middle)
+        let diamond = render(mut r, list)?
+        assert pixel(diamond, 16, 7) == (255, 255, 255) && pixel(diamond, 24, 16) == (255, 255, 255) && pixel(diamond, 9, 9) == (0, 0, 0)
+        list.clear()
+        assert list.push_clip(.{ rect: centered, radius: 8.0 }, middle)
+        list.push(cover, middle)
+        let circle = render(mut r, list)?
+        assert pixel(circle, 16, 9) == (255, 255, 255) && pixel(circle, 9, 9) == (0, 0, 0) && pixel(circle, 11, 11) == (255, 255, 255)
+    }
+}

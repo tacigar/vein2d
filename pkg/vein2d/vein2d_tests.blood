@@ -34,10 +34,10 @@ test "the anchor lands on the transform's origin" {
     assert d[16] == 100.0 && d[17] == 80.0
 }
 
-/// The place of each instance's texture in its batch, or a negative number for a shape.
-priv fn kinds(l: DrawList) -> Vec<f32> {
+/// The place of each instance's texture in its batch, or `KIND_SHAPE`.
+priv fn kinds(l: DrawList) -> Vec<u32> {
     let d = l.instances()
-    [d[i * INSTANCE_FLOATS + 11] for i in 0..l.len()]
+    [d[i * INSTANCE_FLOATS + 11].to_bits() & 255 for i in 0..l.len()]
 }
 
 test "a batch holds 16 textures, and the 17th starts another" {
@@ -49,7 +49,7 @@ test "a batch holds 16 textures, and the 17th starts another" {
         Batch { first: 16, count: 2, first_texture: 16, texture_count: 2 },
     ]
     assert l.textures().len() == 18 && l.textures()[17] == TextureId { raw: 0 }
-    assert kinds(l)[15] == 15.0 && kinds(l)[16] == 0.0 && kinds(l)[17] == 1.0
+    assert kinds(l)[15] == 15 && kinds(l)[16] == 0 && kinds(l)[17] == 1
 }
 
 test "whatever lies outside the bounds is left out, however it is turned" {
@@ -124,7 +124,7 @@ test "shapes join any batch without using a texture" {
     l.push_shape(square, Transform {})
     l.push(sprite(B), Transform {})
     assert l.batches() == [Batch { first: 0, count: 4, first_texture: 0, texture_count: 2 }]
-    assert kinds(l) == [-1.0, 0.0, -1.0, 1.0]
+    assert kinds(l) == [KIND_SHAPE, 0, KIND_SHAPE, 1]
 }
 
 test "an outlined shape is one instance, and invisible shapes are left out" {

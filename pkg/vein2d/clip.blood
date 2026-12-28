@@ -1,0 +1,83 @@
+/// Clips hide the parts of instances outside a rounded rectangle, in the shader. An instance names its
+/// clip, so clips never split a batch. An instance wholly inside its clips names none, and a batch
+/// where none does is drawn by a shader without clips.
+namespace vein2d
+
+/// A rectangle with corners rounded by `radius`, at most half the shorter side.
+@derive(Copy, Eq, Show)
+pub struct Clip { rect: Rect, radius: f32 = 0.0 }
+
+/// Floats per clip in `DrawList.clips`, in this order: `a`, `c` and `x`, then `b`, `d` and `y` of the
+/// transform from the list's coordinates to the clip's own, whose origin is its middle; half its
+/// width, half its height, its corner radius, the number of the clip around it, and 2 unused.
+/// Clips count from 1, and 0 stands for none.
+pub const CLIP_FLOATS: u64 = 12
+
+/// A clip that `pop_clip` hasn't ended yet.
+@derive(Copy)
+priv struct ActiveClip {
+    number: u32
+    /// From the list's coordinates to the clip's own, with its middle as the origin.
+    inside: Transform
+    half_width: f32
+    half_height: f32
+    radius: f32
+}
+
+/// Whether `(x, y)`, in the coordinates of the node that has the clip, is inside it.
+pub fn Clip.covers(c: Clip, x: f32, y: f32) -> bool {
+    let shape = Shape { width: c.rect.w, height: c.rect.h, radius: c.radius, anchor_x: 0.0, anchor_y: 0.0 }
+    shape.covers(x - c.rect.x, y - c.rect.y)
+}
+
+/// Shows only what is inside `c`, placed by `t`, of everything pushed until `pop_clip`. Clips add up.
+/// Returns false, without starting the clip, if nothing could show; don't call `pop_clip` then.
+pub fn DrawList.push_clip(mut l: DrawList, c: Clip, t: Transform) -> bool {
+    if c.rect.w <= 0.0 || c.rect.h <= 0.0 || seen(mut l, c.rect.x, c.rect.y, c.rect.w, c.rect.h, t) is .None { return false }
+    let half_width = c.rect.w / 2.0
+    let half_height = c.rect.h / 2.0
+    let middle = Transform.at(c.rect.x + half_width, c.rect.y + half_height).within(t)
+    let .Some(inside) = middle.inverse() else { return false }
+    let radius = std.num.clamp(c.radius, 0.0, std.num.min(half_width, half_height))
+    let around: u32 = if l.active_clips.is_empty() { 0 } else { l.active_clips[l.active_clips.len() - 1].number }
+    let floats: [f32; 12] = [
+        inside.a, inside.c, inside.x, inside.b, inside.d, inside.y,
+        half_width, half_height, radius, around.to_f32(), 0.0, 0.0,
+    ]
+    for f in floats { l.clips.push(f) }
+    let number = (l.clips.len() / CLIP_FLOATS).to_u32()
+    l.active_clips.push(ActiveClip { number, inside, half_width, half_height, radius })
+    true
+}
+
+/// Ends the last clip that `push_clip` started.
+pub fn DrawList.pop_clip(mut l: DrawList) requires l.clip_depth() > 0 { l.active_clips.truncate(l.active_clips.len() - 1) }
+
+/// How many clips `pop_clip` could end.
+pub fn DrawList.clip_depth(l: DrawList) -> u64 { l.active_clips.len() }
+
+/// `CLIP_FLOATS` floats per clip.
+pub fn DrawList.clips(l: DrawList) -> [f32] { l.clips.view_of() }
+
+/// How much of a box shows through the active clips, given its middle and how far it reaches from
+/// there. Sets `l.clip` to the innermost clip that cuts into it, or to 0.
+priv fn seen_through_clips(mut l: DrawList, x: f32, y: f32, reach_x: f32, reach_y: f32) -> Seen {
+    l.clip = 0
+    for i in 0..l.active_clips.len() {
+        // From the outermost inward, so that the innermost one stays.
+        let c = l.active_clips[i]
+        let (middle_x, middle_y) = c.inside.apply(x, y)
+        let across = std.f32.abs(middle_x)
+        let down = std.f32.abs(middle_y)
+        let wide = std.f32.abs(c.inside.a) * reach_x + std.f32.abs(c.inside.c) * reach_y
+        let high = std.f32.abs(c.inside.b) * reach_x + std.f32.abs(c.inside.d) * reach_y
+        if across - wide >= c.half_width || down - high >= c.half_height { return .None }
+        // The box's farthest corner, from the middle of the clip's rounded corner.
+        let corner_x = across + wide - c.half_width + c.radius
+        let corner_y = down + high - c.half_height + c.radius
+        let fits = corner_x <= c.radius && corner_y <= c.radius
+        let round = corner_x <= 0.0 || corner_y <= 0.0 || corner_x * corner_x + corner_y * corner_y <= c.radius * c.radius
+        if !fits || !round { l.clip = c.number }
+    }
+    if l.clip == 0 { .All } else { .Part }
+}

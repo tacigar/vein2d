@@ -12,7 +12,7 @@ priv fn order(s: Scene) -> Vec<u64> {
     let list = DrawList.new()
     s.draw(mut list)
     let d = list.instances()
-    [list.textures()[d[i * INSTANCE_FLOATS + 11].to_u64()].raw for i in 0..list.len()]
+    [list.textures()[(d[i * INSTANCE_FLOATS + 11].to_bits() & 255).to_u64()].raw for i in 0..list.len()]
 }
 
 test "children follow their parent's position, rotation and scale" {
@@ -210,4 +210,24 @@ test "draw and hit skip everything below a node whose extent is out of the way" 
     list.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 30.0, h: 30.0 }))
     s.draw(mut list)
     assert list.len() == 0
+}
+
+test "a clip hides children outside it from drawing and from hits, but not its own node" {
+    let s = Scene.new()
+    let frame = s.add(s.root(), Node {
+        x: 100.0
+        clip: .Some(Clip { rect: Rect { x: 0.0, y: 0.0, w: 50.0, h: 50.0 }, radius: 20.0 })
+        shape: .Some(Shape { width: 60.0, height: 60.0, anchor_x: 0.0, anchor_y: 0.0 })
+    })
+    let big = s.add(frame, Node { sprite: .Some(Sprite { texture: TextureId { raw: 1 }, width: 200.0, height: 200.0 }) })
+    let _ = s.add(frame, Node { x: 80.0, sprite: mark(2) })
+    let after = s.add(s.root(), Node { x: 180.0, sprite: mark(3) })
+    // In the clip, in its cut-off corner, in the frame but outside the clip, and beyond.
+    assert s.hit(125.0, 25.0) == .Some(big) && s.hit(101.0, 1.0) == .Some(frame)
+    assert s.hit(155.0, 25.0) == .Some(frame) && s.hit(170.0, 25.0) == .None && s.hit(180.0, 0.0) == .Some(after)
+    let list = DrawList.new()
+    s.draw(mut list)
+    let d = list.instances()
+    assert [d[i * INSTANCE_FLOATS + 11].to_bits() >> 8 for i in 0..list.len()] == [0, 1, 0]
+    assert list.clip_depth() == 0
 }

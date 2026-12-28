@@ -35,6 +35,10 @@ pub struct Node {
     /// `Scene.draw` and `Scene.hit` then skip them all at once when the box is out of the way, which
     /// pays off for groups in a large world. Anything outside the box may vanish.
     extent: Option<Rect> = .None
+    /// Hides whatever the nodes below this one show outside it, and keeps `Scene.hit` from finding
+    /// them there. In this node's coordinates. The node's own shape, sprite and label stay whole, so
+    /// they can be a frame around the rest.
+    clip: Option<Clip> = .None
 }
 
 /// A straight line with round ends.
@@ -205,9 +209,15 @@ priv fn hit_below(s: Scene, id: NodeId, parent: Transform, x: f32, y: f32) -> Op
         if ex < e.x || ex >= e.x + e.w || ey < e.y || ey >= e.y + e.h { return .None }
     }
     // The reverse of the drawing order: the last child is in front, and the sprite behind them all.
-    for i in 0..entry.children.len() {
-        let child = entry.children[entry.children.len() - 1 - i]
-        if hit_below(s, child, t, x, y) is .Some(found) { return .Some(found) }
+    let open = match entry.node.clip {
+        .Some(clip) => local is .Some((cx, cy)) && clip.covers(cx, cy)
+        .None => true
+    }
+    if open {
+        for i in 0..entry.children.len() {
+            let child = entry.children[entry.children.len() - 1 - i]
+            if hit_below(s, child, t, x, y) is .Some(found) { return .Some(found) }
+        }
     }
     let .Some((px, py)) = local else { return .None }
     if entry.node.shape is .Some(shape) && shape.covers(px, py) { return .Some(id) }
@@ -231,7 +241,7 @@ priv fn draw_below(s: Scene, id: NodeId, parent: Transform, parent_alpha: f32, m
     let alpha = parent_alpha * entry.node.alpha
     if !entry.node.visible || alpha <= 0.0 { return }
     let t = entry.node.transform().within(parent)
-    if entry.node.extent is .Some(e) && seen(list, e.x, e.y, e.w, e.h, t) is .None { return }
+    if entry.node.extent is .Some(e) && seen(mut list, e.x, e.y, e.w, e.h, t) is .None { return }
     if entry.node.shape is .Some(shape) {
         list.push_shape(Shape {
             fill: shape.fill.faded(alpha)
@@ -241,5 +251,8 @@ priv fn draw_below(s: Scene, id: NodeId, parent: Transform, parent_alpha: f32, m
     }
     if entry.node.sprite is .Some(sprite) { list.push(faded(sprite, alpha), t) }
     if entry.node.label is .Some(label) { list.push_label(label, alpha, t) }
+    if entry.children.is_empty() { return }
+    if entry.node.clip is .Some(clip) && !list.push_clip(clip, t) { return }
     for child in entry.children { draw_below(s, child, t, alpha, mut list) }
+    if entry.node.clip is .Some(_) { list.pop_clip() }
 }

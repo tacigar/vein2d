@@ -13,7 +13,7 @@ struct Instance {
     float2 corner [[attribute(1)]];
     uint4 data [[attribute(2)]];
     float4 color [[attribute(3)]];
-    float kind [[attribute(4)]];
+    uint kind [[attribute(4)]];
 };
 struct Fragment {
     float4 pos [[position]];
@@ -23,8 +23,18 @@ struct Fragment {
     float4 border [[flat]];
     // Of a shape: half its width and height, its corner radius, and its outline thickness or blur.
     float4 shape [[flat]];
-    int kind [[flat]];
+    uint kind [[flat]];
+    uint clip [[flat]];
+    // In the list's coordinates, for the clips.
+    float2 place;
 };
+struct Clip {
+    float4 inside_x_y;  // a, c, x, b
+    float4 inside_y_half;  // d, y, half width, half height
+    float4 rest;  // corner radius, the clip around this one
+};
+constant uint BLURRED = 254;
+constant uint SHAPE = 255;
 
 static float4 premultiplied(float4 c) { return float4(c.rgb * c.a, c.a); }
 
@@ -32,18 +42,19 @@ vertex Fragment vs(Instance in [[stage_in]], uint id [[vertex_id]],
                    constant float4 &view [[buffer(0)]]) {
     float2 c = float2(id & 1, id >> 1);
     Fragment out;
-    out.kind = int(in.kind);
+    out.kind = in.kind & 255;
+    out.clip = in.kind >> 8;
     out.color = premultiplied(in.color);
     out.border = 0.0;
     out.shape = 0.0;
     float4 data = as_type<float4>(in.data);
-    if (out.kind >= 0) {
+    if (out.kind < BLURRED) {
         out.at = data.xy + data.zw * c;
     } else {
         float2 size = data.xy;
         float half_side = min(size.x, size.y) * 0.5;
         float2 shares = unpack_unorm2x16_to_float(in.data.z) * half_side;
-        bool blurred = out.kind == -2;
+        bool blurred = out.kind == BLURRED;
         out.shape = float4(size * 0.5, shares.x, blurred ? data.w : shares.y);
         out.border = blurred ? float4(0.0) : premultiplied(unpack_unorm4x8_to_float(in.data.w));
         // Room outside the edge: 1.5 points on screen for antialiasing, and the blur.
@@ -53,35 +64,75 @@ vertex Fragment vs(Instance in [[stage_in]], uint id [[vertex_id]],
         out.at = (c - 0.5) * size;
     }
     float2 p = in.axes.xy * c.x + in.axes.zw * c.y + in.corner;
+    out.place = p;
     out.pos = float4(p.x / view.x * 2.0 - 1.0, 1.0 - p.y / view.y * 2.0, 0.0, 1.0);
     return out;
+}
+
+// Distance to the edge of a rounded rectangle around the origin, negative inside.
+static float edge_distance(float2 at, float2 half_size, float radius) {
+    float2 q = abs(at) - half_size + radius;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+static float pixels_per_unit(float edge) {
+    return 1.0 / max(length(float2(dfdx(edge), dfdy(edge))), 1e-6);
+}
+
+static float4 unclipped(Fragment in, array<texture2d<float>, 16> images, sampler smp) {
+    float4 color;
+    if (in.kind < BLURRED) {
+        color = images[in.kind].sample(smp, in.at) * in.color;
+    } else {
+        float edge = edge_distance(in.at, in.shape.xy, in.shape.z);
+        if (in.kind == BLURRED) {
+            color = in.color * (1.0 - smoothstep(-in.shape.w, in.shape.w, edge));
+        } else {
+            float2 coverage = saturate(0.5 - float2(edge, edge + in.shape.w) * pixels_per_unit(edge));
+            color = mix(in.border, in.color, coverage.y) * coverage.x;
+        }
+    }
+    return color;
 }
 
 fragment float4 fs(Fragment in [[stage_in]],
                    array<texture2d<float>, 16> images [[texture(0)]],
                    array<sampler, 16> samplers [[sampler(0)]]) {
-    if (in.kind >= 0) return images[in.kind].sample(samplers[0], in.at) * in.color;
-    // Distance to the edge of the rounded rectangle, negative inside.
-    float radius = in.shape.z;
-    float2 q = abs(in.at) - in.shape.xy + radius;
-    float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
-    if (in.kind == -2) return in.color * (1.0 - smoothstep(-in.shape.w, in.shape.w, edge));
-    float per_pixel = max(length(float2(dfdx(edge), dfdy(edge))), 1e-6);
-    float2 coverage = saturate(0.5 - float2(edge, edge + in.shape.w) / per_pixel);
-    return mix(in.border, in.color, coverage.y) * coverage.x;
+    return unclipped(in, images, samplers[0]);
+}
+
+// On its own, because even an unused loop slows down every pixel.
+fragment float4 fs_clipped(Fragment in [[stage_in]],
+                           const device Clip *clips [[buffer(0)]],
+                           array<texture2d<float>, 16> images [[texture(0)]],
+                           array<sampler, 16> samplers [[sampler(0)]]) {
+    float4 color = unclipped(in, images, samplers[0]);
+    for (uint i = in.clip; i != 0;) {
+        Clip c = clips[i - 1];
+        float2 at = float2(dot(c.inside_x_y.xy, in.place) + c.inside_x_y.z,
+                           dot(float2(c.inside_x_y.w, c.inside_y_half.x), in.place) + c.inside_y_half.y);
+        float edge = edge_distance(at, c.inside_y_half.zw, c.rest.x);
+        color *= saturate(0.5 - edge * pixels_per_unit(edge));
+        i = uint(c.rest.y);
+    }
+    return color;
 }
 """
 
 priv const INITIAL_SPRITES: u64 = 1024
+priv const INITIAL_CLIPS: u64 = 16
 
 /// Owns the GPU objects that every `vein2d` drawing needs, including the textures.
 pub linear struct Renderer {
     priv device: sdl3.Device
     priv pipeline: sdl3.Pipeline
+    /// For batches with clips.
+    priv clipping: sdl3.Pipeline
     priv sampler: sdl3.Sampler
     /// Bound to the slots that a batch leaves over, because SDL wants a texture in each.
     priv blank: sdl3.Texture
     priv stream: sdl3.StreamBuffer
+    priv clips: sdl3.StreamBuffer
     priv textures: std.SlotMap<sdl3.Texture>
     /// Whether textures get mipmaps, which `Nearest` never looks at.
     priv mipmaps: bool
@@ -98,17 +149,17 @@ pub struct TextureOptions {
     levels: u32 = 16
 }
 
-priv fn create_pipeline(device: sdl3.Device, color_format: u32) -> sdl3.Pipeline needs { sdl3.Sdl } fails { sdl3.Error } {
+priv fn create_pipeline(device: sdl3.Device, color_format: u32, clips: bool) -> sdl3.Pipeline needs { sdl3.Sdl } fails { sdl3.Error } {
     let vs = device.create_shader(SHADER, c"vs", .Vertex, uniform_buffers: 1)?
     defer device.release_shader(move vs)
-    let fs = device.create_shader(SHADER, c"fs", .Fragment, textures: vein2d.MAX_BATCH_TEXTURES.to_u32())?
+    let fs = device.create_shader(SHADER, if clips { c"fs_clipped" } else { c"fs" }, .Fragment, textures: vein2d.MAX_BATCH_TEXTURES.to_u32(), storage_buffers: if clips { 1 } else { 0 })?
     defer device.release_shader(move fs)
     let attributes = [
         sdl3.VertexAttribute { location: 0, format: sdl3.FLOAT4, offset: 0 },
         sdl3.VertexAttribute { location: 1, format: sdl3.FLOAT2, offset: 16 },
         sdl3.VertexAttribute { location: 2, format: sdl3.UINT4, offset: 24 },
         sdl3.VertexAttribute { location: 3, format: sdl3.BYTE4_UNIT, offset: 40 },
-        sdl3.VertexAttribute { location: 4, format: sdl3.FLOAT, offset: 44 },
+        sdl3.VertexAttribute { location: 4, format: sdl3.UINT, offset: 44 },
     ]
     device.create_pipeline(vs, fs, color_format, (vein2d.INSTANCE_FLOATS * 4).to_u32(), attributes, blend: true, per_instance: true, strip: true)?
 }
@@ -117,23 +168,29 @@ priv fn create_pipeline(device: sdl3.Device, color_format: u32) -> sdl3.Pipeline
 /// to draw into. With `Linear`, textures get mipmaps, so they stay smooth when drawn small.
 pub fn Renderer.new(move device: sdl3.Device, color_format: u32, filter: sdl3.Filter) -> Renderer needs { sdl3.Sdl } fails { sdl3.Error } {
     errdefer sdl3.Device.close(move device)
-    let pipeline = create_pipeline(device, color_format)?
+    let pipeline = create_pipeline(device, color_format, false)?
     errdefer device.release_pipeline(move pipeline)
+    let clipping = create_pipeline(device, color_format, true)?
+    errdefer device.release_pipeline(move clipping)
     let sampler = device.create_sampler(filter)?
     errdefer device.release_sampler(move sampler)
     let blank = device.create_texture(1, 1, [255, 255, 255, 255])?
     errdefer device.release_texture(move blank)
     let stream = device.create_stream_buffer(INITIAL_SPRITES * vein2d.INSTANCE_FLOATS)?
-    Renderer { device, pipeline, sampler, blank, stream, textures: std.SlotMap.new(), mipmaps: filter is .Linear, stale: [], uploads: sdl3.Uploads.new() }
+    errdefer device.release_stream_buffer(move stream)
+    let clips = device.create_stream_buffer(INITIAL_CLIPS * vein2d.CLIP_FLOATS)?
+    Renderer { device, pipeline, clipping, sampler, blank, stream, clips, textures: std.SlotMap.new(), mipmaps: filter is .Linear, stale: [], uploads: sdl3.Uploads.new() }
 }
 
 pub fn Renderer.close(move r: Renderer) needs { sdl3.Sdl } {
-    let Renderer { device, pipeline, sampler, blank, stream, textures, .. } = move r
+    let Renderer { device, pipeline, clipping, sampler, blank, stream, clips, textures, .. } = move r
     let owned = std.SlotMap.into_values(move textures)
     owned.drain_with { move t => device.release_texture(move t) }
+    device.release_stream_buffer(move clips)
     device.release_stream_buffer(move stream)
     device.release_texture(move blank)
     device.release_sampler(move sampler)
+    device.release_pipeline(move clipping)
     device.release_pipeline(move pipeline)
     sdl3.Device.close(move device)
 }
@@ -209,6 +266,16 @@ priv fn premultiply(rgba: [u8]) -> Vec<u8> {
     out
 }
 
+/// Records copying `data` into `buffer`, which is replaced if it is too small.
+priv fn send(device: sdl3.Device, commands: sdl3.Commands, mut buffer: sdl3.StreamBuffer, data: [f32]) needs { sdl3.Sdl } fails { sdl3.Error } {
+    if data.len() > buffer.capacity() {
+        let bigger = device.create_stream_buffer(std.num.max(data.len(), buffer.capacity() * 2))?
+        let old = std.mem.replace(mut buffer, move bigger)
+        device.release_stream_buffer(move old)
+    }
+    commands.stream(device, buffer, data)?
+}
+
 /// Records drawing `list` over a cleared `target`. `width` and `height` are the size of the target
 /// in the list's coordinates. Fails before drawing anything if a sprite's texture was released.
 pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Target, width: f32, height: f32, clear: vein2d.Color, list: vein2d.DrawList) needs { sdl3.Sdl } fails { sdl3.Error } {
@@ -220,13 +287,8 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
         }
         bound.push(r.textures.values_view()[at].as_ref())
     }
-    let data = list.instances()
-    if data.len() > r.stream.capacity() {
-        let bigger = r.device.create_stream_buffer(std.num.max(data.len(), r.stream.capacity() * 2))?
-        let old = std.mem.replace(mut r.stream, move bigger)
-        r.device.release_stream_buffer(move old)
-    }
-    commands.stream(r.device, r.stream, data)?
+    send(r.device, commands, mut r.stream, list.instances())?
+    send(r.device, commands, mut r.clips, list.clips())?
     commands.upload(r.device, mut r.uploads)?
     // Once per frame, however many glyphs were added to a page since the last one.
     for raw in r.stale {
@@ -237,12 +299,17 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
 
     let background = sdl3.Color { r: clear.r * clear.a, g: clear.g * clear.a, b: clear.b * clear.a, a: clear.a }
     let pass = commands.begin_pass(target, background)?
-    pass.bind_pipeline(r.pipeline)
     pass.bind_stream_buffer(r.stream)
     let slots = Vec.filled<sdl3.TextureRef>(vein2d.MAX_BATCH_TEXTURES, r.blank.as_ref())
     for batch in list.batches() {
         // Slots left over from the last batch keep its textures, which are still alive.
         for i in 0..batch.texture_count.to_u64() { slots[i] = bound[batch.first_texture.to_u64() + i] }
+        if batch.clipped {
+            pass.bind_pipeline(r.clipping)
+            pass.bind_storage_buffer(r.clips)
+        } else {
+            pass.bind_pipeline(r.pipeline)
+        }
         pass.bind_textures(slots, r.sampler)
         pass.draw_instances(4, batch.first, batch.count)
     }

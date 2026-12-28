@@ -1,0 +1,65 @@
+namespace vein2d
+
+priv fn square(x: f32, y: f32, size: f32) -> Clip { Clip { rect: Rect { x, y, w: size, h: size } } }
+
+priv const DOT: Shape = Shape { width: 4.0, height: 4.0 }
+
+/// The clip number of the only instance after drawing `DOT` at `(x, y)`, or `.None` if it was left out.
+priv fn clip_of_dot(mut l: DrawList, x: f32, y: f32) -> Option<u32> {
+    let before = l.len()
+    l.push_shape(DOT, Transform.at(x, y))
+    if l.len() == before { return .None }
+    .Some(l.instances()[before * INSTANCE_FLOATS + 11].to_bits() >> 8)
+}
+
+test "only instances that cross the edge name the clip" {
+    let l = DrawList.new()
+    assert l.push_clip(square(0.0, 0.0, 100.0), Transform {})
+    assert clip_of_dot(mut l, 50.0, 50.0) == .Some(0) && !l.batches()[0].clipped
+    assert clip_of_dot(mut l, 99.0, 50.0) == .Some(1) && l.batches()[0].clipped
+    assert clip_of_dot(mut l, 110.0, 50.0) == .None
+    l.pop_clip()
+    assert clip_of_dot(mut l, 110.0, 50.0) == .Some(0)
+    l.clear()
+    assert l.clips().is_empty()
+}
+
+test "round corners count, and so does turning" {
+    let l = DrawList.new()
+    assert l.push_clip(Clip { radius: 40.0, ..square(0.0, 0.0, 100.0) }, Transform {})
+    assert clip_of_dot(mut l, 8.0, 8.0) == .Some(1)
+    assert clip_of_dot(mut l, 8.0, 50.0) == .Some(0)
+    l.pop_clip()
+    // A diamond that reaches about 70 from the origin along each axis.
+    assert l.push_clip(square(-50.0, -50.0, 100.0), Transform.from_parts(0.0, 0.0, std.f32.PI / 4.0, 1.0, 1.0))
+    assert clip_of_dot(mut l, 60.0, 0.0) == .Some(0)
+    assert clip_of_dot(mut l, 45.0, 45.0) == .None
+}
+
+test "nested clips add up, and an instance names the innermost one that cuts it" {
+    let l = DrawList.new()
+    assert l.push_clip(square(0.0, 0.0, 100.0), Transform {})
+    assert l.push_clip(square(50.0, 0.0, 100.0), Transform {})
+    assert l.clips()[CLIP_FLOATS + 9] == 1.0
+    assert clip_of_dot(mut l, 75.0, 50.0) == .Some(0)
+    assert clip_of_dot(mut l, 50.0, 50.0) == .Some(2)
+    assert clip_of_dot(mut l, 99.0, 50.0) == .Some(1)
+    assert clip_of_dot(mut l, 120.0, 50.0) == .None && clip_of_dot(mut l, 20.0, 50.0) == .None
+}
+
+test "a clip that can't show anything isn't started" {
+    let l = DrawList.new()
+    l.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }))
+    assert !l.push_clip(square(200.0, 0.0, 50.0), Transform {})
+    assert !l.push_clip(square(0.0, 0.0, 0.0), Transform {})
+    assert !l.push_clip(square(0.0, 0.0, 50.0), Transform.from_parts(0.0, 0.0, 0.0, 0.0, 1.0))
+    assert l.clip_depth() == 0
+}
+
+test "inverse undoes a transform" {
+    let t = Transform.from_parts(10.0, -20.0, 0.7, 2.0, -0.5)
+    let .Some(back) = t.inverse() else { fail std.NotFound {} }
+    let (x, y) = t.apply(3.0, 4.0)
+    let (px, py) = back.apply(x, y)
+    assert std.f32.abs(px - 3.0) < 0.001 && std.f32.abs(py - 4.0) < 0.001
+}
