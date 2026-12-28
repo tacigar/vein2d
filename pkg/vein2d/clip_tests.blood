@@ -24,6 +24,14 @@ test "only instances that cross the edge name the clip" {
     assert l.clips().is_empty()
 }
 
+test "what follows a clip isn't cut, even right after an instance that was" {
+    let l = DrawList.new()
+    assert l.push_clip(square(0.0, 0.0, 100.0), Transform {})
+    assert clip_of_dot(mut l, 99.0, 50.0) == .Some(1)
+    l.pop_clip()
+    assert clip_of_dot(mut l, 110.0, 50.0) == .Some(0)
+}
+
 test "round corners count, and so does turning" {
     let l = DrawList.new()
     assert l.push_clip(Clip { radius: 40.0, ..square(0.0, 0.0, 100.0) }, Transform {})

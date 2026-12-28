@@ -51,7 +51,11 @@ pub fn DrawList.push_clip(mut l: DrawList, c: Clip, t: Transform) -> bool {
 }
 
 /// Ends the last clip that `push_clip` started.
-pub fn DrawList.pop_clip(mut l: DrawList) requires l.clip_depth() > 0 { l.active_clips.truncate(l.active_clips.len() - 1) }
+pub fn DrawList.pop_clip(mut l: DrawList) requires l.clip_depth() > 0 {
+    l.active_clips.truncate(l.active_clips.len() - 1)
+    // Without active clips, nothing else resets it.
+    l.clip = 0
+}
 
 /// How many clips `pop_clip` could end.
 pub fn DrawList.clip_depth(l: DrawList) -> u64 { l.active_clips.len() }
