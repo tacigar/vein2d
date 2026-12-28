@@ -1,8 +1,15 @@
 /// Walk with the arrow keys or W, A, S and D, and gather all dewdrops as fast as you can. Return
-/// starts again, and M turns the sound off and on. Run it from the repository's root. An argument stops after that many frames.
+/// starts again, and M turns the sound off and on. Run it from the repository's root, or make an app
+/// of it with `tools/make-app`. An argument stops after that many frames.
 namespace meadow
 
 priv const SHEET: str = "examples/slime/slime.png"
+
+/// The contents of one of the game's files: from the app if it is one, or else from the repository.
+priv fn read_own(path: str) -> Vec<u8> needs { sdl3.Sdl, std.sys.Fs } fails { sdl3.Error, std.sys.IoError } {
+    let folder = sdl3.base_path()?
+    std.sys.Fs.read("$folder$path") catch { std.sys.IoError { .. } => std.sys.Fs.read(path)? }
+}
 
 /// How loud the music is, compared with the sounds.
 priv const MUSIC: f32 = 0.6
@@ -63,7 +70,7 @@ priv fn play(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } 
     // Nearest keeps the slime's enlarged pixels sharp.
     let window = vein2d.sdl.Window.open("vein2d: meadow", 900, 600, .Nearest)?
     defer vein2d.sdl.Window.close(move window)
-    let sheet = window.add_image(std.sys.Fs.read(SHEET)?)?
+    let sheet = window.add_image(read_own(SHEET)?)?
     let font = vein2d.text.Font.system(20.0, window.pixel_density())?
     defer vein2d.text.Font.close(move font, mut window.renderer)
 
