@@ -25,24 +25,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resourc
 program="$app/Contents/MacOS/$package"
 blood build "$package.main" --release -o "$program"
 
-# Takes along each library that isn't part of macOS, and those that it needs in turn.
-bundle() {
-    otool -L "$1" | awk 'NR > 1 { print $1 }' | while read -r library; do
-        case "$library" in /usr/lib/* | /System/* | @*) continue ;; esac
-        file=$(basename "$library")
-        copy="$app/Contents/Frameworks/$file"
-        install_name_tool -change "$library" "@executable_path/../Frameworks/$file" "$1" 2>/dev/null
-        [ -e "$copy" ] && continue
-        cp "$library" "$copy"
-        chmod u+w "$copy"
-        install_name_tool -id "@executable_path/../Frameworks/$file" "$copy" 2>/dev/null
-        license="$(dirname "$library")/../LICENSE.txt"
-        if [ -e "$license" ]; then cp "$license" "$app/Contents/Resources/LICENSE-$file.txt"; fi
-        bundle "$copy"
-        codesign --force --sign - "$copy" 2>/dev/null
-    done
-}
-bundle "$program"
+tools/bundle-libraries "$program" "$app/Contents/Frameworks" "$app/Contents/Resources" @executable_path/../Frameworks
 
 for file in "$@"; do
     case "$file" in /* | *..*) echo "make-app: $file is not a path below the repository" >&2; exit 2 ;; esac
@@ -83,10 +66,6 @@ plutil -lint -s "$app/Contents/Info.plist"
 # another Mac.
 codesign --force --sign - "$app" 2>/dev/null
 codesign --verify --deep --strict "$app"
-if otool -L "$program" "$app"/Contents/Frameworks/* | grep -E "^[[:space:]]+/(opt|usr/local)/"; then
-    echo "make-app: the app still needs the libraries above" >&2
-    exit 1
-fi
 rm -rf "build/$name.app"
 mv "$app" "build/$name.app"
 rm -rf "$work"

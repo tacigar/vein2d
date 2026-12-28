@@ -70,7 +70,10 @@ JavaScript is busy.
   behind the page: `backdrop-filter` doesn't blur it, and it can't go between two elements.
 - Children of `VeinView` get the mouse instead of the view. Mark other things in front of it, such as
   dialogs, with `data-vein-over`. The page gets every event too, and the view gets no keys.
-- A packaged app has to bring SDL3 along; nothing here does that yet.
+- For an app to give to others, copy the whole folder that `tools/make-electron-view` fills, SDL3 included,
+  and keep it outside `asar` (`extraResources` in electron-builder): macOS can't load libraries from
+  inside an archive. Give its path under `process.resourcesPath` to `attachViews`, and let the app's own
+  signing cover the files.
 
 ## Before a push
 

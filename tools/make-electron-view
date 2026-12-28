@@ -4,8 +4,9 @@
 #   tools/make-electron-view PACKAGE [FOLDER]
 #   tools/make-electron-view cards_view build/electron
 #
-# makes FOLDER/PACKAGE.dylib and FOLDER/vein2d.node. FOLDER is build/electron otherwise. Needs Node, whose
-# headers come with it. The result works with any newer Electron, but wants SDL3 from Homebrew.
+# makes FOLDER/PACKAGE.dylib and FOLDER/vein2d.node, and puts SDL3 and its license next to them, so that the
+# folder works on a Mac without Homebrew. FOLDER is build/electron otherwise. Needs Node, whose headers
+# come with it.
 set -eu
 [ $# -ge 1 ] || { sed -n '4,5p' "$0" | cut -c3- >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,7 +17,12 @@ PATH="$PATH:$HOME/.blood/bin"
 headers=$(node -p 'require("path").resolve(process.execPath, "../../include/node")')
 [ -e "$headers/node_api.h" ] || { echo "make-electron-view: no node_api.h in $headers" >&2; exit 1; }
 cd "$root"
-blood build "$1" --release --emit cdylib -o "$folder/$1.dylib"
+# Finished files replace the old ones at once: a running app may have those open.
+work=$(mktemp -d "$folder/.work.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+blood build "$1" --release --emit cdylib -o "$work/$1.dylib"
+tools/bundle-libraries "$work/$1.dylib" "$work" "$work" @loader_path
 clang++ -std=c++20 -fobjc-arc -O2 -Wall -Werror -mmacosx-version-min=15.0 -bundle -undefined dynamic_lookup -I"$headers" \
-    pkg/vein2d_electron/js/addon.mm -framework Cocoa -o "$folder/vein2d.node"
+    pkg/vein2d_electron/js/addon.mm -framework Cocoa -o "$work/vein2d.node"
+mv -f "$work"/* "$folder/"
 echo "$folder"

@@ -1,0 +1,37 @@
+#!/bin/sh
+# Copies each library that PROGRAM needs and that isn't part of macOS, and those they need in turn:
+#
+#   tools/bundle-libraries PROGRAM LIBRARIES LICENSES FROM
+#
+# LIBRARIES and LICENSES are folders. FROM is how PROGRAM finds the first one, such as @loader_path.
+# Used by make-app and make-electron-view.
+set -eu
+[ $# -eq 4 ] || { sed -n '4p' "$0" | cut -c3- >&2; exit 2; }
+program=$1
+libraries=$2
+licenses=$3
+
+bundle() {
+    otool -L "$1" | awk 'NR > 1 { print $1 }' | while read -r library; do
+        case "$library" in /usr/lib/* | /System/* | @*) continue ;; esac
+        file=$(basename "$library")
+        copy="$libraries/$file"
+        install_name_tool -change "$library" "$2/$file" "$1" 2>/dev/null
+        [ -e "$copy" ] && continue
+        cp "$library" "$copy"
+        chmod u+w "$copy"
+        install_name_tool -id "@rpath/$file" "$copy" 2>/dev/null
+        license="$(dirname "$library")/../LICENSE.txt"
+        if [ -e "$license" ]; then cp "$license" "$licenses/LICENSE-$file.txt"; fi
+        # Libraries lie side by side, whatever loads them.
+        bundle "$copy" @loader_path
+    done
+    # Changing a file breaks its signature, and Apple Silicon wants one.
+    codesign --force --sign - "$1" 2>/dev/null
+}
+bundle "$program" "$4"
+
+if otool -L "$program" "$libraries"/*.dylib | grep -E "^[[:space:]]+/(opt|usr/local)/"; then
+    echo "bundle-libraries: $program still needs the libraries above" >&2
+    exit 1
+fi
