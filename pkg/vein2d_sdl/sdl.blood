@@ -1,0 +1,2 @@
+/// The SDL3 backend for `vein2d`.
+namespace vein2d.sdl

@@ -1,0 +1,6 @@
+/// `vein2d`: scene, transforms and batching. Pure Blood with no FFI, so it can be tested without
+/// a GPU; drawing belongs to backends such as `vein2d.sdl`.
+Package {
+    name: "vein2d"
+    caps: []
+}

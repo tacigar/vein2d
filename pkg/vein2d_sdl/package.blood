@@ -1,0 +1,9 @@
+/// `vein2d.sdl`: draws `vein2d` output with SDL3. The only package that knows both.
+Package {
+    name: "vein2d.sdl"
+    caps: []
+    deps: [
+        Dep { name: "sdl3", allow_ffi: true },
+        Dep { name: "vein2d" },
+    ]
+}

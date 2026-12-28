@@ -1,0 +1,2 @@
+/// A 2D scene that turns into draw commands. It never talks to a window or a GPU.
+namespace vein2d
