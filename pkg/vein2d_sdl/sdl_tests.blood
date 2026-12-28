@@ -246,6 +246,11 @@ test "updates wait for the next frame, and those of a released texture are dropp
         let t = r.add_blank(4, 4, .{})?
         r.update_premultiplied(gone.id, 0, 0, 1, 1, [255, 255, 255, 255])?
         r.update_premultiplied(t.id, 1, 0, 2, 1, [255, 0, 0, 255, 0, 255, 0, 255])?
+        // As in a frame that a minimized window has no use for.
+        let unseen = r.device.commands()?
+        let sent = try send_uploads(mut r, unseen)
+        sdl3.Commands.submit(move unseen)?
+        sent?
         r.update_premultiplied(t.id, 0, 3, 1, 1, [0, 0, 255, 255])?
         assert (try r.update_premultiplied(t.id, 3, 0, 2, 1, Vec.filled<u8>(8, 0))) is .Err(_)
         r.release_texture(gone.id)

@@ -314,6 +314,11 @@ priv fn send(device: sdl3.Device, commands: sdl3.Commands, mut buffer: sdl3.Stre
     commands.stream(device, buffer, data)?
 }
 
+/// Records sending the changed pixels, and forgets them.
+priv fn send_uploads(mut r: Renderer, commands: sdl3.Commands) needs { sdl3.Sdl } fails { sdl3.Error } {
+    commands.upload(r.device, mut r.uploads)?
+}
+
 /// Records drawing `list` over a cleared `target`. `width` and `height` are the size of the target
 /// in the list's coordinates. Fails before drawing anything if a sprite's texture was released.
 pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Target, width: f32, height: f32, clear: vein2d.Color, list: vein2d.DrawList) needs { sdl3.Sdl } fails { sdl3.Error } {
@@ -328,7 +333,7 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
         deepest = std.num.max(deepest, pages[i].depth)
     }
     send(r.device, commands, mut r.clips, list.clips())?
-    commands.upload(r.device, mut r.uploads)?
+    send_uploads(mut r, commands)?
     // Once per frame, however many glyphs were added to a page since the last one.
     for raw in r.stale {
         if r.texture_index(vein2d.TextureId { raw }) is .Some(at) { commands.generate_mipmaps(r.textures.values_view()[at]) }
@@ -509,7 +514,11 @@ pub fn Window.draw(mut w: Window, clear: vein2d.Color, list: vein2d.DrawList) ->
     let (width, height) = w.size()?
     let commands = w.renderer.device.commands()?
     defer sdl3.Commands.submit(move commands)?
-    let .Some(target) = commands.window_target(w.window)? else { return false }
+    let .Some(target) = commands.window_target(w.window)? else {
+        // Or a texture that changes every frame would pile up its pixels until the window is back.
+        send_uploads(mut w.renderer, commands)?
+        return false
+    }
     w.renderer.draw(commands, target, width, height, clear, list)?
     true
 }
