@@ -167,6 +167,7 @@ test "mouse events carry their button and position" {
 priv struct FakeKey { kind: u32, reserved: u32 = 0, time: u64 = 0, window: u32 = 0, which: u32 = 0, scancode: u32 = 0, key: u32, rest: [u64; 12] = [0; 12] }
 
 priv extern service Pushing {
+    fn set_hint(name: std.ffi.CStr, value: std.ffi.CStr) -> bool = "SDL_SetHint"
     fn push_event(mut event: FakeKey) -> bool = "SDL_PushEvent"
 }
 
@@ -183,5 +184,34 @@ test "keys arrive when they go down and when they come up" {
             if event is .KeyDown { .. } || event is .KeyUp { .. } { seen.push(event) }
         }
         assert seen == [Event.KeyDown { key: KEY_LEFT }, Event.KeyUp { key: 'a' }]
+    }
+}
+
+@target(os: "macos")
+test "sounds play at once and end, and too many replace one another" {
+    provide { Sdl, Pushing } {
+        // This driver takes as long as a real one, but makes no noise.
+        assert Pushing.set_hint(c"SDL_AUDIO_DRIVER", c"dummy")
+        init()?
+        defer quit()
+        let speaker = Speaker.open()?
+        defer Speaker.close(move speaker)
+        let sound: Vec<f32> = []
+        for _ in 0..4800u64 { sound.push(0.1) }
+        speaker.play(sound, .{})?
+        speaker.play(sound, volume: 0.5, pitch: 2.0)?
+        assert speaker.playing() == 2
+        for _ in 0..VOICES { speaker.play(sound, .{})? }
+        assert speaker.playing() == VOICES
+        let waited: u64 = 0
+        while speaker.playing() > 0 && waited < 200 {
+            delay_ns(10000000)
+            waited += 1
+        }
+        assert speaker.playing() == 0
+        let silent = Speaker.silent()
+        defer Speaker.close(move silent)
+        silent.play(sound, .{})?
+        assert silent.playing() == 0
     }
 }

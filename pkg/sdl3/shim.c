@@ -404,3 +404,35 @@ void bsdl_bind_textures(SDL_GPURenderPass *pass, const uint64_t *textures, size_
     }
     SDL_BindGPUFragmentSamplers(pass, 0, bindings, (uint32_t)count);
 }
+
+/* Opens the default output. 0 on failure. */
+uint32_t bsdl_open_speaker(void) {
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return 0;
+    return SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
+}
+
+/* A stream of mono float samples that plays on the device. 0 on failure. */
+uint64_t bsdl_create_voice(uint32_t device, int32_t rate) {
+    SDL_AudioSpec spec = {.format = SDL_AUDIO_F32, .channels = 1, .freq = rate};
+    SDL_AudioStream *stream = SDL_CreateAudioStream(&spec, &spec);
+    if (stream && !SDL_BindAudioStream(device, stream)) {
+        SDL_DestroyAudioStream(stream);
+        stream = NULL;
+    }
+    return (uint64_t)(uintptr_t)stream;
+}
+
+/* How many bytes the voice hasn't played yet. */
+int32_t bsdl_voice_queued(uint64_t voice) {
+    return SDL_GetAudioStreamQueued((SDL_AudioStream *)(uintptr_t)voice);
+}
+
+/* Replaces whatever the voice is playing. */
+bool bsdl_play(uint64_t voice, const float *samples, size_t count, float volume, float pitch) {
+    SDL_AudioStream *stream = (SDL_AudioStream *)(uintptr_t)voice;
+    if (count > INT32_MAX / sizeof(float)) return SDL_SetError("the sound is too long");
+    return SDL_ClearAudioStream(stream) && SDL_SetAudioStreamGain(stream, volume) &&
+           SDL_SetAudioStreamFrequencyRatio(stream, pitch) &&
+           SDL_PutAudioStreamData(stream, samples, (int)(count * sizeof(float))) &&
+           SDL_FlushAudioStream(stream);
+}

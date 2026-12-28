@@ -138,6 +138,13 @@ pub extern service Sdl {
     priv fn raw_delay_ns(ns: u64) = "SDL_DelayPrecise"
     priv fn raw_poll_event(mut out: RawEvent) -> bool = "bsdl_poll_event"
 
+    priv fn raw_open_speaker() -> u32 = "bsdl_open_speaker"
+    priv fn raw_close_speaker(device: u32) = "SDL_CloseAudioDevice"
+    priv fn raw_create_voice(device: u32, rate: i32) -> u64 = "bsdl_create_voice"
+    priv fn raw_destroy_voice(voice: u64) = "SDL_DestroyAudioStream"
+    priv fn raw_voice_queued(voice: u64) -> i32 = "bsdl_voice_queued"
+    priv fn raw_play(voice: u64, samples: [f32], volume: f32, pitch: f32) -> bool = "bsdl_play"
+
     priv fn raw_create_window(title: std.ffi.CStr, w: i32, h: i32, flags: u64) -> Option<Window> = "SDL_CreateWindow"
     priv fn raw_destroy_window(w: u64) = "SDL_DestroyWindow"
 
@@ -567,4 +574,73 @@ pub fn RenderPass.draw_instances(p: RenderPass, vertices: u32, first: u32, count
 pub fn RenderPass.end(move p: RenderPass) needs { Sdl } {
     let RenderPass { raw } = move p
     Sdl.raw_end_render_pass(raw)
+}
+
+/// Plays short sounds, several at once, on the computer's default output.
+pub linear struct Speaker { priv device: u32, priv voices: Vec<u64> }
+
+/// Samples per second in the sounds that `Speaker.play` takes.
+pub const SAMPLE_RATE: u32 = 48000
+
+/// How many sounds a `Speaker` can play at once.
+pub const VOICES: u64 = 16
+
+/// How to play a sound.
+@derive(Copy, Eq, Show)
+pub struct Playing {
+    /// 1 plays the samples as they are.
+    volume: f32 = 1.0
+    /// 2 plays twice as fast and an octave higher. From 0.01 to 100.
+    pitch: f32 = 1.0
+}
+
+/// Call `init` first, and `close` before `quit`. Fails when the computer has nothing to play sound
+/// on; `Speaker.silent` can stand in then.
+pub fn Speaker.open() -> Speaker needs { Sdl } fails { Error } {
+    let device = Sdl.raw_open_speaker()
+    if device == 0 { fail last_error() }
+    let s = Speaker { device, voices: [] }
+    for _ in 0..VOICES {
+        let voice = Sdl.raw_create_voice(device, SAMPLE_RATE.to_i32())
+        if voice == 0 {
+            let e = last_error()
+            Speaker.close(move s)
+            fail e
+        }
+        s.voices.push(voice)
+    }
+    s
+}
+
+/// A speaker that plays nothing.
+pub fn Speaker.silent() -> Speaker { Speaker { device: 0, voices: [] } }
+
+/// Cuts off whatever still plays.
+pub fn Speaker.close(move s: Speaker) needs { Sdl } {
+    let Speaker { device, voices } = move s
+    for v in voices { Sdl.raw_destroy_voice(v) }
+    if device != 0 { Sdl.raw_close_speaker(device) }
+}
+
+/// Starts a sound on top of those that play already. `samples` has one channel, from -1 to 1, at
+/// `SAMPLE_RATE`, and is copied. When all voices are busy, the sound with the least left gives way.
+pub fn Speaker.play(s: Speaker, samples: [f32], playing: Playing) needs { Sdl } fails { Error } {
+    let best: u64 = 0
+    let least = std.i32.MAX
+    for v in s.voices {
+        let left = Sdl.raw_voice_queued(v)
+        if left < least {
+            best = v
+            least = left
+        }
+        if left == 0 { break }
+    }
+    if best != 0 { check(Sdl.raw_play(best, samples, playing.volume, playing.pitch))? }
+}
+
+/// How many sounds are playing.
+pub fn Speaker.playing(s: Speaker) -> u64 needs { Sdl } {
+    let count: u64 = 0
+    for v in s.voices { if Sdl.raw_voice_queued(v) > 0 { count += 1 } }
+    count
 }
