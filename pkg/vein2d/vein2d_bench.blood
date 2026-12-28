@@ -27,3 +27,15 @@ pub fn bench_scene_update_10k(mut b: std.perf.Bencher) -> u64 {
     }
     s.node(ids[0]).x.to_u64()
 }
+
+/// Pushes 10000 sprites that take turns between 8 textures.
+pub fn bench_push_10k(mut b: std.perf.Bencher) -> u64 {
+    let list = DrawList.new()
+    list.set_bounds(.Some(Rect { x: -100.0, y: -100.0, w: 200.0, h: 200.0 }))
+    let t = Transform.from_parts(1.0, 2.0, 0.5, 1.0, 1.0)
+    while b.step() {
+        list.clear()
+        for i in 0..10000u64 { list.push(Sprite { texture: TextureId { raw: i % 8 }, ..SPRITE }, t) }
+    }
+    list.len()
+}

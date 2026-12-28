@@ -7,11 +7,12 @@ priv fn mark(raw: u64) -> Option<Sprite> {
     .Some(Sprite { texture: TextureId { raw }, width: 2.0, height: 2.0 })
 }
 
-/// The texture id of each batch. Neighbouring marks differ in these tests, so each has its own.
+/// The texture id of each sprite in drawing order.
 priv fn order(s: Scene) -> Vec<u64> {
     let list = DrawList.new()
     s.draw(mut list)
-    [(b.texture ?? TextureId { raw: 99 }).raw for b in list.batches()]
+    let d = list.instances()
+    [list.textures()[d[i * INSTANCE_FLOATS + 11].to_u64()].raw for i in 0..list.len()]
 }
 
 test "children follow their parent's position, rotation and scale" {
@@ -37,7 +38,7 @@ test "alpha multiplies down the tree and invisible groups hide everything below"
     let child = s.add(group, Node { alpha: 0.5, sprite: mark(0) })
     let list = DrawList.new()
     s.draw(mut list)
-    assert close(list.instances()[13], 0.25)
+    assert list.instances()[10].to_bits() >> 24 == 64
 
     s.update(group) { mut n => n.visible = false }
     assert order(s).is_empty()
@@ -172,8 +173,8 @@ test "a label's parts follow the node, its anchor and its alpha, and its whole b
     s.draw(mut list)
     let d = list.instances()
     assert list.len() == 2 && list.batches().len() == 1
-    assert close(d[4], 80.0) && close(d[5], 51.0) && close(d[13], 0.5)
-    assert close(d[18 + 4], 112.0) && close(d[18], 8.0)
+    assert close(d[4], 80.0) && close(d[5], 51.0) && d[10].to_bits() >> 24 == 128
+    assert close(d[12 + 4], 112.0) && close(d[12], 8.0)
     // Between the letters, and just past the end.
     assert s.hit(100.0, 55.0) == .Some(id) && s.hit(121.0, 55.0) == .None
 }
@@ -192,5 +193,5 @@ test "a node draws its shape, then its sprite, all faded alike" {
     s.draw(mut list)
     let d = list.instances()
     assert list.len() == 2 && list.batches().len() == 1
-    assert d[0] == 6.0 && d[13] == 0.5 && d[18] == 2.0 && d[31] == 0.5
+    assert d[0] == 6.0 && d[10].to_bits() >> 24 == 128 && d[12] == 2.0 && d[22].to_bits() >> 24 == 128
 }

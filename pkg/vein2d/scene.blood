@@ -231,9 +231,6 @@ priv fn draw_below(s: Scene, id: NodeId, parent: Transform, parent_alpha: f32, m
         }, t)
     }
     if entry.node.sprite is .Some(sprite) { list.push(faded(sprite, alpha), t) }
-    if entry.node.label is .Some(label) {
-        let corner = Transform.at(-label.anchor_x * label.width, -label.anchor_y * label.height).within(t)
-        for part in label.parts { list.push(faded(part.sprite, alpha), Transform.at(part.x, part.y).within(corner)) }
-    }
+    if entry.node.label is .Some(label) { list.push_label(label, alpha, t) }
     for child in entry.children { draw_below(s, child, t, alpha, mut list) }
 }

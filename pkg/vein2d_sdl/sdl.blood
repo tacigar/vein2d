@@ -2,56 +2,74 @@
 /// texture. The root provides `sdl3.Sdl` and calls `sdl3.init` before anything here.
 namespace vein2d.sdl
 
-// Each instance is one sprite or shape; the six vertices of its two triangles come from the vertex id.
-// Textures hold premultiplied colors, so the tint is premultiplied here to match.
+// Each instance is one sprite or shape, laid out as `vein2d.INSTANCE_FLOATS` says; the six vertices of
+// its two triangles come from the vertex id. Textures hold premultiplied colors, so other colors are
+// premultiplied here to match.
 priv const SHADER: str = """
 #include <metal_stdlib>
 using namespace metal;
 struct Instance {
     float4 axes [[attribute(0)]];
     float2 corner [[attribute(1)]];
-    float4 uv [[attribute(2)]];
-    float4 tint [[attribute(3)]];
-    float4 shape [[attribute(4)]];
+    uint4 data [[attribute(2)]];
+    float4 color [[attribute(3)]];
+    float kind [[attribute(4)]];
 };
 struct Fragment {
     float4 pos [[position]];
-    float2 uv;
-    float4 tint;
-    float2 from_center;
+    // Texture coordinates of a sprite; the distance from the middle of a shape.
+    float2 at;
+    float4 color [[flat]];
+    float4 border [[flat]];
+    // Of a shape: half its width and height, its corner radius, and its outline thickness or blur.
     float4 shape [[flat]];
+    int kind [[flat]];
 };
+
+static float4 premultiplied(float4 c) { return float4(c.rgb * c.a, c.a); }
 
 vertex Fragment vs(Instance in [[stage_in]], uint id [[vertex_id]],
                    constant float4 &view [[buffer(0)]]) {
     const uint corners[6] = { 0, 1, 2, 2, 1, 3 };
     float2 c = float2(corners[id] & 1, corners[id] >> 1);
-    if (in.shape.z >= 0.0) {
-        // Room outside the edge for antialiasing: 1.5 points on screen.
+    Fragment out;
+    out.kind = int(in.kind);
+    out.color = premultiplied(in.color);
+    out.border = 0.0;
+    out.shape = 0.0;
+    float4 data = as_type<float4>(in.data);
+    if (out.kind >= 0) {
+        out.at = data.xy + data.zw * c;
+    } else {
+        float2 size = data.xy;
+        float half_side = min(size.x, size.y) * 0.5;
+        float2 shares = unpack_unorm2x16_to_float(in.data.z) * half_side;
+        bool blurred = out.kind == -2;
+        out.shape = float4(size * 0.5, shares.x, blurred ? data.w : shares.y);
+        out.border = blurred ? float4(0.0) : premultiplied(unpack_unorm4x8_to_float(in.data.w));
+        // Room outside the edge: 1.5 points on screen for antialiasing, and the blur.
         float2 length_on_screen = max(float2(length(in.axes.xy), length(in.axes.zw)), 1e-4);
-        c += (c * 2.0 - 1.0) * 1.5 / length_on_screen;
+        float2 room = 1.5 / length_on_screen + (blurred ? data.w / size : float2(0.0));
+        c += (c * 2.0 - 1.0) * room;
+        out.at = (c - 0.5) * size;
     }
     float2 p = in.axes.xy * c.x + in.axes.zw * c.y + in.corner;
-    Fragment out;
     out.pos = float4(p.x / view.x * 2.0 - 1.0, 1.0 - p.y / view.y * 2.0, 0.0, 1.0);
-    out.uv = in.uv.xy + in.uv.zw * c;
-    out.tint = float4(in.tint.rgb * in.tint.a, in.tint.a);
-    out.from_center = (c - 0.5) * in.shape.xy;
-    out.shape = in.shape;
     return out;
 }
 
-fragment float4 fs(Fragment in [[stage_in]], texture2d<float> image [[texture(0)]],
-                   sampler image_sampler [[sampler(0)]]) {
-    float4 texel = image.sample(image_sampler, in.uv);
+fragment float4 fs(Fragment in [[stage_in]],
+                   array<texture2d<float>, 16> images [[texture(0)]],
+                   array<sampler, 16> samplers [[sampler(0)]]) {
+    if (in.kind >= 0) return images[in.kind].sample(samplers[0], in.at) * in.color;
     // Distance to the edge of the rounded rectangle, negative inside.
     float radius = in.shape.z;
-    float2 q = abs(in.from_center) - in.shape.xy * 0.5 + radius;
+    float2 q = abs(in.at) - in.shape.xy + radius;
     float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
-    if (in.shape.w > 0.0) edge = max(edge, -edge - in.shape.w);
+    if (in.kind == -2) return in.color * (1.0 - smoothstep(-in.shape.w, in.shape.w, edge));
     float per_pixel = max(length(float2(dfdx(edge), dfdy(edge))), 1e-6);
-    float coverage = clamp(0.5 - edge / per_pixel, 0.0, 1.0);
-    return radius < 0.0 ? texel * in.tint : in.tint * coverage;
+    float2 coverage = saturate(0.5 - float2(edge, edge + in.shape.w) / per_pixel);
+    return mix(in.border, in.color, coverage.y) * coverage.x;
 }
 """
 
@@ -62,7 +80,7 @@ pub linear struct Renderer {
     priv device: sdl3.Device
     priv pipeline: sdl3.Pipeline
     priv sampler: sdl3.Sampler
-    /// Bound for batches of shapes alone, because the shader always reads a texture.
+    /// Bound to the slots that a batch leaves over, because SDL wants a texture in each.
     priv blank: sdl3.Texture
     priv stream: sdl3.StreamBuffer
     priv textures: std.SlotMap<sdl3.Texture>
@@ -71,14 +89,14 @@ pub linear struct Renderer {
 priv fn create_pipeline(device: sdl3.Device, color_format: u32) -> sdl3.Pipeline needs { sdl3.Sdl } fails { sdl3.Error } {
     let vs = device.create_shader(SHADER, c"vs", .Vertex, uniform_buffers: 1)?
     defer device.release_shader(move vs)
-    let fs = device.create_shader(SHADER, c"fs", .Fragment, textures: 1)?
+    let fs = device.create_shader(SHADER, c"fs", .Fragment, textures: vein2d.MAX_BATCH_TEXTURES.to_u32())?
     defer device.release_shader(move fs)
     let attributes = [
         sdl3.VertexAttribute { location: 0, format: sdl3.FLOAT4, offset: 0 },
         sdl3.VertexAttribute { location: 1, format: sdl3.FLOAT2, offset: 16 },
-        sdl3.VertexAttribute { location: 2, format: sdl3.FLOAT4, offset: 24 },
-        sdl3.VertexAttribute { location: 3, format: sdl3.FLOAT4, offset: 40 },
-        sdl3.VertexAttribute { location: 4, format: sdl3.FLOAT4, offset: 56 },
+        sdl3.VertexAttribute { location: 2, format: sdl3.UINT4, offset: 24 },
+        sdl3.VertexAttribute { location: 3, format: sdl3.BYTE4_UNIT, offset: 40 },
+        sdl3.VertexAttribute { location: 4, format: sdl3.FLOAT, offset: 44 },
     ]
     device.create_pipeline(vs, fs, color_format, (vein2d.INSTANCE_FLOATS * 4).to_u32(), attributes, blend: true, per_instance: true)?
 }
@@ -169,10 +187,13 @@ priv fn premultiply(rgba: [u8]) -> Vec<u8> {
 /// Records drawing `list` over a cleared `target`. `width` and `height` are the size of the target
 /// in the list's coordinates. Fails before drawing anything if a sprite's texture was released.
 pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Target, width: f32, height: f32, clear: vein2d.Color, list: vein2d.DrawList) needs { sdl3.Sdl } fails { sdl3.Error } {
-    for batch in list.batches() {
-        if batch.texture is .Some(id) && r.texture_index(id) is .None {
+    // What each entry of `list.textures()` stands for.
+    let bound: Vec<sdl3.TextureRef> = Vec.with_capacity(list.textures().len())
+    for id in list.textures() {
+        let .Some(at) = r.texture_index(id) else {
             fail sdl3.Error { message: "a sprite uses a texture that this renderer doesn't have" }
         }
+        bound.push(r.textures.values_view()[at].as_ref())
     }
     let data = list.instances()
     if data.len() > r.stream.capacity() {
@@ -187,12 +208,11 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
     let pass = commands.begin_pass(target, background)?
     pass.bind_pipeline(r.pipeline)
     pass.bind_stream_buffer(r.stream)
-    let textures = r.textures.values_view()
+    let slots = Vec.filled<sdl3.TextureRef>(vein2d.MAX_BATCH_TEXTURES, r.blank.as_ref())
     for batch in list.batches() {
-        match batch.texture {
-            .Some(id) => pass.bind_texture(textures[r.texture_index(id) ?? 0], r.sampler)
-            .None => pass.bind_texture(r.blank, r.sampler)
-        }
+        // Slots left over from the last batch keep its textures, which are still alive.
+        for i in 0..batch.texture_count.to_u64() { slots[i] = bound[batch.first_texture.to_u64() + i] }
+        pass.bind_textures(slots, r.sampler)
         pass.draw_instances(6, batch.first, batch.count)
     }
     sdl3.RenderPass.end(move pass)

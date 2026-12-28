@@ -44,7 +44,7 @@ test "sprites land where the list puts them, the right way up" {
 }
 
 @target(os: "macos")
-test "later sprites blend over earlier ones across batches" {
+test "later sprites blend over earlier ones with another texture" {
     provide { sdl3.Sdl } {
         sdl3.init()?
         defer sdl3.quit()
@@ -57,7 +57,7 @@ test "later sprites blend over earlier ones across batches" {
         list.push(vein2d.Sprite { texture: red.id, width: 32.0, height: 32.0 }, whole)
         list.push(vein2d.Sprite { texture: blue.id, width: 32.0, height: 32.0 }, whole)
         list.push(vein2d.Sprite { texture: red.id, width: 8.0, height: 8.0, tint: vein2d.Color { a: 0.0 } }, whole)
-        assert list.batches().len() == 3
+        assert list.batches().len() == 1 && list.len() == 2
         let (red_part, green_part, blue_part) = pixel(render(mut r, list)?, 16, 16)
         assert red_part >= 126 && red_part <= 128 && green_part == 0
         assert blue_part >= 127 && blue_part <= 129
@@ -165,5 +165,42 @@ test "shapes have sharp straight edges, round corners and an outline inside the 
         let (outline_red, _, outline_blue) = pixel(p, 15, 22)
         assert outline_blue > 200 && outline_red < 60
         assert pixel(p, 15, 15) == (0, 0, 0)
+    }
+}
+
+@target(os: "macos")
+test "every texture of a full batch, and of the next, reaches its own sprite" {
+    provide { sdl3.Sdl } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = offscreen()?
+        defer Renderer.close(move r)
+        let list = vein2d.DrawList.new()
+        for i in 0..20u64 {
+            let t = r.add_texture(1, 1, [(i * 12).to_u8(), 255, 0, 255])?
+            list.push(vein2d.Sprite { texture: t.id, width: 4.0, height: 4.0 }, vein2d.Transform.at((i % 8).to_f32() * 4.0 + 2.0, (i / 8).to_f32() * 4.0 + 2.0))
+        }
+        assert list.batches().len() == 2
+        let p = render(mut r, list)?
+        for i in 0..20u64 { assert pixel(p, i % 8 * 4 + 1, i / 8 * 4 + 1) == ((i * 12).to_u8(), 255, 0) }
+    }
+}
+
+@target(os: "macos")
+test "a blurred shape fades across its edge" {
+    provide { sdl3.Sdl } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = offscreen()?
+        defer Renderer.close(move r)
+        let list = vein2d.DrawList.new()
+        list.push_shape(vein2d.Shape { width: 16.0, height: 16.0, blur: 6.0 }, vein2d.Transform.at(16.0, 16.0))
+        let p = render(mut r, list)?
+        let (middle, _, _) = pixel(p, 16, 16)
+        let (inside, _, _) = pixel(p, 21, 16)
+        let (outside, _, _) = pixel(p, 26, 16)
+        let (beyond, _, _) = pixel(p, 31, 16)
+        assert middle == 255 && beyond == 0
+        assert inside < 255 && inside > 128 && outside < 128 && outside > 0
     }
 }

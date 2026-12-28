@@ -56,7 +56,7 @@ pub enum Stage { Vertex, Fragment }
 @derive(Copy, Eq, Show)
 pub struct Color { r: f32, g: f32, b: f32, a: f32 = 1.0 }
 
-/// What a shader reads besides vertices. Textures come from `RenderPass.bind_texture` and uniforms
+/// What a shader reads besides vertices. Textures come from `RenderPass.bind_textures` and uniforms
 /// from `Commands.vertex_uniforms`.
 @derive(Copy)
 pub struct ShaderInputs { textures: u32 = 0, uniform_buffers: u32 = 0 }
@@ -76,14 +76,18 @@ pub enum Filter { Nearest, Linear }
 @repr(C) @derive(Copy)
 pub struct VertexAttribute {
     location: u32
-    /// `FLOAT2` or `FLOAT4`.
+    /// `UINT4`, `FLOAT`, `FLOAT2`, `FLOAT4` or `BYTE4_UNIT`.
     format: u32
     /// Bytes from the start of the vertex.
     offset: u32
 }
 
+pub const UINT4: u32 = 8
+pub const FLOAT: u32 = 9
 pub const FLOAT2: u32 = 10
 pub const FLOAT4: u32 = 12
+/// Four bytes that the shader reads as numbers from 0 to 1.
+pub const BYTE4_UNIT: u32 = 20
 
 /// `SDL_GPUTextureFormat` for offscreen textures: 8-bit RGBA.
 pub const RGBA8: u32 = 4
@@ -156,7 +160,7 @@ pub extern service Sdl {
     priv fn raw_end_render_pass(p: u64) = "SDL_EndGPURenderPass"
     priv fn raw_bind_pipeline(p: RenderPass, pipeline: Pipeline) = "SDL_BindGPUGraphicsPipeline"
     priv fn raw_bind_vertex_buffer(p: RenderPass, b: u64) = "bsdl_bind_vertex_buffer"
-    priv fn raw_bind_texture(p: RenderPass, t: u64, s: Sampler) = "bsdl_bind_texture"
+    priv fn raw_bind_textures(p: RenderPass, textures: [TextureRef], s: Sampler) = "bsdl_bind_textures"
     priv fn raw_draw(p: RenderPass, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32) = "SDL_DrawGPUPrimitives"
 }
 
@@ -434,8 +438,20 @@ pub fn RenderPass.bind_vertex_buffer(p: RenderPass, b: Buffer) needs { Sdl } { S
 
 pub fn RenderPass.bind_stream_buffer(p: RenderPass, b: StreamBuffer) needs { Sdl } { Sdl.raw_bind_vertex_buffer(p, b.buffer) }
 
-/// Binds slot 0 of the fragment shader.
-pub fn RenderPass.bind_texture(p: RenderPass, t: Texture, s: Sampler) needs { Sdl } { Sdl.raw_bind_texture(p, t.raw, s) }
+/// The most textures that a shader can use at once.
+pub const MAX_BOUND_TEXTURES: u64 = 16
+
+/// Names a texture for `RenderPass.bind_textures`. Like `Target`, it doesn't own the texture.
+@repr(transparent) @derive(Copy, Eq)
+pub struct TextureRef { priv raw: u64 }
+
+pub fn Texture.as_ref(t: Texture) -> TextureRef { TextureRef { raw: t.raw } }
+
+/// Binds the fragment shader's slots from 0 on, all read through `s`. The shader's every slot needs
+/// a texture before a draw. None of the textures may have been released.
+pub fn RenderPass.bind_textures(p: RenderPass, textures: [TextureRef], s: Sampler) needs { Sdl } requires textures.len() <= MAX_BOUND_TEXTURES {
+    Sdl.raw_bind_textures(p, textures, s)
+}
 
 pub fn RenderPass.draw(p: RenderPass, vertices: u32) needs { Sdl } { Sdl.raw_draw(p, vertices, 1, 0, 0) }
 

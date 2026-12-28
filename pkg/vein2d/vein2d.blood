@@ -12,6 +12,15 @@ pub struct Color { r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0, a: f32 = 1.0 }
 /// The color with its alpha multiplied by `alpha`.
 pub fn Color.faded(c: Color, alpha: f32) -> Color { Color { a: c.a * alpha, ..c } }
 
+/// Four bytes in the bits of a float, red lowest. Components outside 0 to 1 are cut off.
+@inline
+priv fn packed(c: Color) -> f32 {
+    std.f32.from_bits(byte(c.r) | (byte(c.g) << 8) | (byte(c.b) << 16) | (byte(c.a) << 24))
+}
+
+@inline
+priv fn byte(x: f32) -> u32 { (std.num.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
+
 @derive(Copy, Eq, Show)
 pub struct Rect { x: f32, y: f32, w: f32, h: f32 }
 
@@ -109,6 +118,9 @@ pub struct Label {
     parts: Vec<Placed>
     width: f32
     height: f32
+    /// How far any part reaches outside the box. The label is left out when the box and this
+    /// margin are out of bounds.
+    margin: f32 = 0.0
     /// The point of the label that lands on the node's origin, as a fraction of its size.
     anchor_x: f32 = 0.0
     anchor_y: f32 = 0.0
@@ -125,6 +137,9 @@ pub struct Shape {
     /// Thickness of the outline, which lies inside the edge. 0 for none.
     border: f32 = 0.0
     border_color: Color = Color {}
+    /// Fades the fill out from this far inside the edge to this far outside, as for a shadow or a
+    /// glow. A blurred shape has no outline.
+    blur: f32 = 0.0
     /// As for `Sprite`.
     anchor_x: f32 = 0.5
     anchor_y: f32 = 0.5
@@ -148,96 +163,200 @@ pub fn Shape.covers(s: Shape, x: f32, y: f32) -> bool {
     across <= 0.0 || down <= 0.0 || across * across + down * down <= r * r
 }
 
-/// Consecutive instances drawn with one call. Shapes don't read a texture, so they join any batch;
-/// `texture` is `.None` for a batch of shapes alone.
-@derive(Copy, Eq, Show)
-pub struct Batch { texture: Option<TextureId>, first: u32, count: u32 }
+/// The most textures that one batch can use.
+pub const MAX_BATCH_TEXTURES: u64 = 16
 
-/// Floats per instance in `DrawList.instances`, in this order: the width vector (2), the height
-/// vector (2), the top-left corner (2), the uv rectangle (4), the tint (4), then for a shape its
-/// width, height, corner radius and outline thickness (0 to fill it). The radius is -1 for a sprite.
-pub const INSTANCE_FLOATS: u64 = 18
+/// Consecutive instances drawn with one call. Its textures are `texture_count` entries of
+/// `DrawList.textures` from `first_texture`, and there are none if it holds shapes alone.
+@derive(Copy, Eq, Show)
+pub struct Batch { first: u32, count: u32, first_texture: u32, texture_count: u32 }
+
+/// Floats per instance in `DrawList.instances`, in this order:
+/// - the width vector (2), the height vector (2) and the top-left corner (2);
+/// - for a sprite, its uv rectangle (4);
+///   for a shape, its width, its height, then in the bits of one float the corner radius (low 16
+///   bits) and outline thickness (high 16 bits) as shares of half the shorter side, then the
+///   outline's color (1), or the blur if there is one;
+/// - the tint or fill color (1);
+/// - for a sprite, the place of its texture in the batch; for a shape, -1, or -2 if it is blurred.
+///
+/// A color is four bytes, red lowest, in the bits of a float.
+pub const INSTANCE_FLOATS: u64 = 12
 
 /// One frame's sprites and shapes in back-to-front order. Reuse it with `clear` so that a steady
 /// scene stops allocating.
-pub struct DrawList { priv data: Vec<f32>, priv batches: Vec<Batch> }
+pub struct DrawList {
+    /// Instances up to `used`, then room for more. Writing into room that is already there is much
+    /// faster than pushing each float.
+    priv data: Vec<f32>
+    priv used: u64
+    priv batches: Vec<Batch>
+    priv textures: Vec<TextureId>
+    priv bounds: Option<Rect>
+    /// The last color and what `packed` made of it: neighbours mostly share one.
+    priv color: Color
+    priv color_bits: f32
+}
 
-pub fn DrawList.new() -> DrawList { DrawList { data: [], batches: [] } }
+pub fn DrawList.new() -> DrawList { DrawList { data: [], used: 0, batches: [], textures: [], bounds: .None, color: Color {}, color_bits: packed(Color {}) } }
 
-/// Empties the list and keeps its memory.
+/// Empties the list and keeps its memory and its bounds.
 pub fn DrawList.clear(mut l: DrawList) {
-    l.data.clear()
+    l.used = 0
     l.batches.clear()
+    l.textures.clear()
 }
 
-/// Draws `s` on top of everything already in the list. It joins the last batch when the texture is
-/// the same, and never reorders sprites to make a batch longer.
+/// Leaves out whatever is pushed from now on and lies wholly outside `bounds`, usually the
+/// window: `Rect { x: 0.0, y: 0.0, w: width, h: height }`. `.None`, as at first, keeps everything.
+pub fn DrawList.set_bounds(mut l: DrawList, bounds: Option<Rect>) { l.bounds = bounds }
+
+/// How much of a box is inside the bounds.
+@derive(Copy, Eq)
+priv enum Seen { None, Part, All }
+
+/// How much of the box is inside the bounds once `t` has placed it. It may say `Part` for a turned
+/// box that is just outside.
+@inline
+priv fn seen(l: DrawList, x: f32, y: f32, width: f32, height: f32, t: Transform) -> Seen {
+    let .Some(b) = l.bounds else { return .All }
+    // The middle of the box, and how far its corners reach from there along each axis.
+    let half_width = width / 2.0
+    let half_height = height / 2.0
+    let (middle_x, middle_y) = t.apply(x + half_width, y + half_height)
+    let reach_x = std.f32.abs(t.a * half_width) + std.f32.abs(t.c * half_height) + EDGE
+    let reach_y = std.f32.abs(t.b * half_width) + std.f32.abs(t.d * half_height) + EDGE
+    let away_x = std.f32.abs(middle_x - b.x - b.w / 2.0)
+    let away_y = std.f32.abs(middle_y - b.y - b.h / 2.0)
+    if away_x >= b.w / 2.0 + reach_x || away_y >= b.h / 2.0 + reach_y { return .None }
+    if away_x + reach_x <= b.w / 2.0 && away_y + reach_y <= b.h / 2.0 { .All } else { .Part }
+}
+
+/// How far antialiasing reaches past the edge of a shape.
+priv const EDGE: f32 = 1.5
+
+/// Draws `s` on top of everything already in the list, and never changes the order to save work.
 pub fn DrawList.push(mut l: DrawList, s: Sprite, t: Transform) {
-    l.join(.Some(s.texture))
-    let ux = t.a * s.width
-    let uy = t.b * s.width
-    let vx = t.c * s.height
-    let vy = t.d * s.height
-    let floats: [f32; 18] = [
-        ux, uy, vx, vy,
-        t.x - ux * s.anchor_x - vx * s.anchor_y, t.y - uy * s.anchor_x - vy * s.anchor_y,
-        s.uv.x, s.uv.y, s.uv.w, s.uv.h,
-        s.tint.r, s.tint.g, s.tint.b, s.tint.a,
-        0.0, 0.0, -1.0, 0.0,
-    ]
-    for f in floats { l.data.push(f) }
+    if seen(l, -s.width * s.anchor_x, -s.height * s.anchor_y, s.width, s.height, t) is .None { return }
+    l.push_seen(s, 0.0, 0.0, 1.0, t)
 }
 
-/// Draws `s` on top of everything already in the list, as one instance for the fill and one for the
-/// outline. Invisible parts are left out.
+/// Draws `s` moved by `(x, y)` before `t`, without asking whether it is in bounds.
+@inline
+priv fn DrawList.push_seen(mut l: DrawList, s: Sprite, x: f32, y: f32, alpha: f32, t: Transform) {
+    let a = s.tint.a * alpha
+    if a <= 0.0 { return }
+    let color = l.color_of(Color { a, ..s.tint })
+    let slot = l.join(s.texture)
+    let (left, top) = t.apply(x - s.width * s.anchor_x, y - s.height * s.anchor_y)
+    l.add([
+        t.a * s.width, t.b * s.width, t.c * s.height, t.d * s.height, left, top,
+        s.uv.x, s.uv.y, s.uv.w, s.uv.h,
+        color, slot,
+    ])
+}
+
+/// Draws `label` with its anchor on the origin of `t`. All of its colors are faded by `alpha`.
+pub fn DrawList.push_label(mut l: DrawList, label: Label, alpha: f32, t: Transform) {
+    let left = -label.anchor_x * label.width
+    let top = -label.anchor_y * label.height
+    let m = label.margin
+    let whole = seen(l, left - m, top - m, label.width + m * 2.0, label.height + m * 2.0, t)
+    if whole is .None { return }
+    for part in label.parts {
+        let s = part.sprite
+        let x = left + part.x
+        let y = top + part.y
+        // Only a label that crosses the bounds needs a look at each part.
+        if whole is .Part && seen(l, x - s.width * s.anchor_x, y - s.height * s.anchor_y, s.width, s.height, t) is .None { continue }
+        l.push_seen(s, x, y, alpha, t)
+    }
+}
+
+@inline
+priv fn DrawList.color_of(mut l: DrawList, c: Color) -> f32 {
+    if c != l.color {
+        l.color = c
+        l.color_bits = packed(c)
+    }
+    l.color_bits
+}
+
+/// Draws `s` on top of everything already in the list, unless nothing of it would show.
 pub fn DrawList.push_shape(mut l: DrawList, s: Shape, t: Transform) {
     if s.width <= 0.0 || s.height <= 0.0 { return }
-    let r = s.corner()
-    let border = std.num.clamp(s.border, 0.0, std.num.min(s.width, s.height) / 2.0)
-    let outlined = border > 0.0 && s.border_color.a > 0.0
-    if s.fill.a > 0.0 {
-        // Stop the fill under the middle of the outline, so that it doesn't tint the outer edge.
-        let inset = if outlined { border / 2.0 } else { 0.0 }
-        l.push_outline(s, t, inset, std.num.max(r - inset, 0.0), 0.0, s.fill)
-    }
-    if outlined { l.push_outline(s, t, 0.0, r, border, s.border_color) }
-}
-
-/// One instance for `s` shrunk by `inset` on every side.
-priv fn DrawList.push_outline(mut l: DrawList, s: Shape, t: Transform, inset: f32, radius: f32, thickness: f32, color: Color) {
-    let width = s.width - inset * 2.0
-    let height = s.height - inset * 2.0
-    if width <= 0.0 || height <= 0.0 { return }
-    l.join(.None)
-    let (x, y) = t.apply(inset - s.width * s.anchor_x, inset - s.height * s.anchor_y)
-    let floats: [f32; 18] = [
-        t.a * width, t.b * width, t.c * height, t.d * height, x, y,
-        0.0, 0.0, 0.0, 0.0,
-        color.r, color.g, color.b, color.a,
-        width, height, radius, thickness,
-    ]
-    for f in floats { l.data.push(f) }
-}
-
-/// Counts one more instance, in the last batch if its texture suits.
-@inline
-priv fn DrawList.join(mut l: DrawList, texture: Option<TextureId>) {
+    let blur = std.num.max(s.blur, 0.0)
+    let left = -s.width * s.anchor_x
+    let top = -s.height * s.anchor_y
+    if seen(l, left - blur, top - blur, s.width + blur * 2.0, s.height + blur * 2.0, t) is .None { return }
+    let half = std.num.min(s.width, s.height) / 2.0
+    let border = if blur > 0.0 { 0.0 } else { std.num.clamp(s.border, 0.0, half) }
+    if s.fill.a <= 0.0 && (border <= 0.0 || s.border_color.a <= 0.0) { return }
     let n = l.batches.len()
     if n > 0 {
-        let last = l.batches[n - 1].texture
-        if texture is .None || last is .None || last == texture {
-            if last is .None { l.batches[n - 1].texture = texture }
-            l.batches[n - 1].count += 1
-            return
-        }
+        l.batches[n - 1].count += 1
+    } else {
+        l.batches.push(Batch { first: 0, count: 1, first_texture: 0, texture_count: 0 })
     }
-    l.batches.push(Batch { texture, first: l.len().to_u32(), count: 1 })
+    let (x, y) = t.apply(left, top)
+    let fill = l.color_of(s.fill)
+    let corner = share(s.corner() / half) | (share(border / half) << 16)
+    l.add([
+        t.a * s.width, t.b * s.width, t.c * s.height, t.d * s.height, x, y,
+        s.width, s.height, std.f32.from_bits(corner),
+        // Without an outline, its color still shows in the antialiased edge.
+        if blur > 0.0 { blur } else if border > 0.0 { packed(s.border_color) } else { fill },
+        fill, if blur > 0.0 { -2.0 } else { -1.0 },
+    ])
 }
 
-/// How many instances are in the list: one for each sprite, and up to two for each shape.
-pub fn DrawList.len(l: DrawList) -> u64 { l.data.len() / INSTANCE_FLOATS }
+/// 0 to 1 as 16 bits.
+@inline
+priv fn share(x: f32) -> u32 { (std.num.clamp(x, 0.0, 1.0) * 65535.0 + 0.5).to_u32() }
+
+@inline
+priv fn DrawList.add(mut l: DrawList, floats: [f32; 12]) {
+    let end = l.used + INSTANCE_FLOATS
+    if end > l.data.len() { l.data.append_copy(Vec.filled<f32>(std.num.max(l.data.len(), 256 * INSTANCE_FLOATS), 0.0)) }
+    let _ = std.slice.copy_from(mut l.data[l.used..end], floats)
+    l.used = end
+}
+
+/// Counts one more instance that uses `texture`, and returns the texture's place in the batch.
+/// Starts a new batch when the last one has no room for another texture.
+@inline
+priv fn DrawList.join(mut l: DrawList, texture: TextureId) -> f32 {
+    let n = l.batches.len()
+    if n > 0 {
+        let b = l.batches[n - 1]
+        // The newest texture first: neighbours mostly share one.
+        for i in 0..b.texture_count {
+            let slot = b.texture_count - 1 - i
+            if l.textures[(b.first_texture + slot).to_u64()] == texture {
+                l.batches[n - 1].count += 1
+                return slot.to_f32()
+            }
+        }
+        if b.texture_count.to_u64() < MAX_BATCH_TEXTURES {
+            l.textures.push(texture)
+            l.batches[n - 1].count += 1
+            l.batches[n - 1].texture_count += 1
+            return b.texture_count.to_f32()
+        }
+    }
+    let first_texture = l.textures.len().to_u32()
+    l.textures.push(texture)
+    l.batches.push(Batch { first: l.len().to_u32(), count: 1, first_texture, texture_count: 1 })
+    0.0
+}
+
+/// How many instances are in the list, one for each sprite and shape.
+pub fn DrawList.len(l: DrawList) -> u64 { l.used / INSTANCE_FLOATS }
 
 /// `INSTANCE_FLOATS` floats per instance.
-pub fn DrawList.instances(l: DrawList) -> [f32] { l.data.view_of() }
+pub fn DrawList.instances(l: DrawList) -> [f32] { l.data[0..l.used] }
 
 pub fn DrawList.batches(l: DrawList) -> [Batch] { l.batches.view_of() }
+
+/// The textures of every batch, one batch after another.
+pub fn DrawList.textures(l: DrawList) -> [TextureId] { l.textures.view_of() }

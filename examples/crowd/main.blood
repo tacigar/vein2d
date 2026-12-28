@@ -17,6 +17,7 @@ priv fn measure(name: str, scale: f32, frames: u64, mut scene: vein2d.Scene, wor
     defer r.device().release_texture(move target)
     let (width, height) = (WIDTH.to_f32(), HEIGHT.to_f32())
     let list = vein2d.DrawList.new()
+    list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: width, h: height }))
     let list_times: Vec<u64> = []
     let record_times: Vec<u64> = []
     let gpu_times: Vec<u64> = []

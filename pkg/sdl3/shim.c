@@ -20,6 +20,7 @@ typedef struct {
 } bsdl_vertex_attribute;
 
 #define BSDL_MAX_ATTRIBUTES 16
+#define BSDL_MAX_TEXTURES 16
 
 /* 0 when SDL doesn't know the refresh rate. */
 float bsdl_refresh_rate(SDL_Window *window) {
@@ -317,7 +318,14 @@ void bsdl_bind_vertex_buffer(SDL_GPURenderPass *pass, uint64_t buffer) {
     SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
 }
 
-void bsdl_bind_texture(SDL_GPURenderPass *pass, SDL_GPUTexture *texture, SDL_GPUSampler *sampler) {
-    SDL_GPUTextureSamplerBinding binding = {.texture = texture, .sampler = sampler};
-    SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+/* Binds one sampler with each of the textures, from slot 0. */
+void bsdl_bind_textures(SDL_GPURenderPass *pass, const uint64_t *textures, size_t count,
+                        SDL_GPUSampler *sampler) {
+    SDL_GPUTextureSamplerBinding bindings[BSDL_MAX_TEXTURES];
+    if (count > BSDL_MAX_TEXTURES) count = BSDL_MAX_TEXTURES;
+    for (size_t i = 0; i < count; i++) {
+        bindings[i].texture = (SDL_GPUTexture *)(uintptr_t)textures[i];
+        bindings[i].sampler = sampler;
+    }
+    SDL_BindGPUFragmentSamplers(pass, 0, bindings, (uint32_t)count);
 }
