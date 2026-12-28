@@ -1,0 +1,110 @@
+/// Panning and zooming. The camera moves one node, so nothing below it has to change.
+namespace vein2d
+
+/// Where a world is on the screen: a point `p` of the world shows at `p * scale + (x, y)`. Give it
+/// to the node that holds the world with `place`, and keep menus and the like in another node.
+@derive(Copy, Eq, Show)
+pub struct Camera {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    scale: f32 = 1.0
+    min_scale: f32 = 0.01
+    max_scale: f32 = 100.0
+    /// How much of its speed a released drag loses, per second: it falls to a third in
+    /// `1 / friction` seconds.
+    friction: f32 = 5.0
+    priv held: bool = false
+    /// How far `drag` went since the last `step`.
+    priv moved_x: f32 = 0.0
+    priv moved_y: f32 = 0.0
+    /// Points per second.
+    priv speed_x: f32 = 0.0
+    priv speed_y: f32 = 0.0
+}
+
+/// Slower than this, in points per second, the camera stops.
+priv const STILL: f32 = 4.0
+
+/// Shows the world in `node`. Its rotation stays as it is.
+pub fn Camera.place(c: Camera, mut node: Node) {
+    node.x = c.x
+    node.y = c.y
+    node.scale_x = c.scale
+    node.scale_y = c.scale
+}
+
+/// The point of the world that shows at `(x, y)` on the screen.
+pub fn Camera.to_world(c: Camera, x: f32, y: f32) -> (f32, f32) { ((x - c.x) / c.scale, (y - c.y) / c.scale) }
+
+/// Multiplies the scale by `factor`, within its limits, and keeps the world still under `(x, y)` on
+/// the screen, such as the mouse.
+pub fn Camera.zoom(mut c: Camera, factor: f32, x: f32, y: f32) {
+    let (world_x, world_y) = c.to_world(x, y)
+    c.scale = std.num.max(std.num.min(c.scale * factor, c.max_scale), c.min_scale)
+    c.x = x - world_x * c.scale
+    c.y = y - world_y * c.scale
+}
+
+/// Shows `(x, y)` of the world in the middle of a `width` by `height` screen, and stops.
+pub fn Camera.look_at(mut c: Camera, x: f32, y: f32, width: f32, height: f32) {
+    c.x = width / 2.0 - x * c.scale
+    c.y = height / 2.0 - y * c.scale
+    c.speed_x = 0.0
+    c.speed_y = 0.0
+}
+
+/// Shows all of `world` in the middle of a `width` by `height` screen, as large as the limits
+/// allow, with `padding` points left free on every side.
+pub fn Camera.fit(mut c: Camera, world: Rect, width: f32, height: f32, padding: f32) {
+    let across = std.num.max(width - padding * 2.0, 1.0) / std.num.max(world.w, 0.001)
+    let down = std.num.max(height - padding * 2.0, 1.0) / std.num.max(world.h, 0.001)
+    c.scale = std.num.max(std.num.min(std.num.min(across, down), c.max_scale), c.min_scale)
+    c.look_at(world.x + world.w / 2.0, world.y + world.h / 2.0, width, height)
+}
+
+/// Takes hold of the world, as when the mouse goes down on it. It stops at once.
+pub fn Camera.hold(mut c: Camera) {
+    c.held = true
+    c.speed_x = 0.0
+    c.speed_y = 0.0
+    c.moved_x = 0.0
+    c.moved_y = 0.0
+}
+
+pub fn Camera.is_held(c: Camera) -> bool { c.held }
+
+/// Moves the world by `(dx, dy)` points on the screen. Between `hold` and `release`, this also sets
+/// the speed at which it goes on afterwards.
+pub fn Camera.drag(mut c: Camera, dx: f32, dy: f32) {
+    c.x += dx
+    c.y += dy
+    c.moved_x += dx
+    c.moved_y += dy
+}
+
+/// Lets go. The world glides on and slows down.
+pub fn Camera.release(mut c: Camera) { c.held = false }
+
+/// Call once per frame with the time since the last one.
+pub fn Camera.step(mut c: Camera, seconds: f32) {
+    if seconds <= 0.0 { return }
+    if c.held {
+        // An average over about a twentieth of a second, because single frames are uneven.
+        let weight = 1.0 - std.f32.exp(-20.0 * seconds)
+        c.speed_x += (c.moved_x / seconds - c.speed_x) * weight
+        c.speed_y += (c.moved_y / seconds - c.speed_y) * weight
+    } else if std.f32.abs(c.speed_x) + std.f32.abs(c.speed_y) > STILL {
+        let kept = std.f32.exp(-c.friction * seconds)
+        // The distance covered while slowing down, which doesn't depend on the frame rate.
+        let glide = if c.friction > 0.0 { (1.0 - kept) / c.friction } else { seconds }
+        c.x += c.speed_x * glide
+        c.y += c.speed_y * glide
+        c.speed_x *= kept
+        c.speed_y *= kept
+    } else {
+        c.speed_x = 0.0
+        c.speed_y = 0.0
+    }
+    c.moved_x = 0.0
+    c.moved_y = 0.0
+}

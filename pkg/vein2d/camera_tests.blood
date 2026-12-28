@@ -1,0 +1,64 @@
+namespace vein2d
+
+priv fn about(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.01 }
+
+test "zooming keeps the point under the mouse still and respects the limits" {
+    let c = Camera { x: 30.0, y: -20.0, max_scale: 4.0 }
+    let (before_x, before_y) = c.to_world(200.0, 100.0)
+    c.zoom(1.7, 200.0, 100.0)
+    let (after_x, after_y) = c.to_world(200.0, 100.0)
+    assert about(before_x, after_x) && about(before_y, after_y) && about(c.scale, 1.7)
+    c.zoom(100.0, 200.0, 100.0)
+    let (limit_x, _) = c.to_world(200.0, 100.0)
+    assert c.scale == 4.0 && about(before_x, limit_x)
+}
+
+test "fit shows the whole world in the middle" {
+    let c = Camera {}
+    c.fit(Rect { x: 100.0, y: 100.0, w: 200.0, h: 50.0 }, 500.0, 400.0, 50.0)
+    assert about(c.scale, 2.0)
+    let (left, top) = c.to_world(50.0, 200.0)
+    assert about(left, 100.0) && about(top, 125.0)
+    let n = Node { rotation: 1.0 }
+    c.place(mut n)
+    assert n.x == c.x && n.scale_y == 2.0 && n.rotation == 1.0
+}
+
+/// Drags at 600 points per second for half a second, lets go, and returns how far it then glides.
+priv fn glide(seconds: f32) -> f32 {
+    let c = Camera {}
+    c.hold()
+    let elapsed: f32 = 0.0
+    while elapsed < 0.5 {
+        c.drag(600.0 * seconds, 0.0)
+        c.step(seconds)
+        elapsed += seconds
+    }
+    let from = c.x
+    c.release()
+    for _ in 0..1000 { c.step(seconds) }
+    c.x - from
+}
+
+test "a released drag glides equally far at any frame rate" {
+    let (slow, fast) = (glide(1.0 / 60.0), glide(1.0 / 240.0))
+    assert slow > 110.0 && slow < 121.0 && std.f32.abs(slow - fast) < 3.0
+}
+
+test "holding still before letting go, or holding again, stops the glide" {
+    let c = Camera {}
+    c.hold()
+    c.drag(10.0, 0.0)
+    c.step(0.016)
+    for _ in 0..60 { c.step(0.016) }
+    c.release()
+    c.step(0.016)
+    assert c.x == 10.0
+    c.hold()
+    c.drag(10.0, 0.0)
+    c.step(0.016)
+    c.hold()
+    c.release()
+    c.step(0.016)
+    assert c.x == 20.0 && !c.is_held()
+}
