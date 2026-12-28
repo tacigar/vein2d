@@ -71,6 +71,8 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
   blurred shapes or curves. Shapes can be blurred, for shadows and glows; pictures and text can't.
 - Each wrapped line of a right-to-left paragraph takes its direction from its own first letter.
 - Glyphs stay in memory until their font is closed.
+- Text that is neither turned nor scaled lines up with the screen's pixels, so it moves in steps of a
+  pixel. Set `Label.pixel` to 0 for text that should glide slowly.
 - Enlarged text is sharp only if `Font.sharpen` runs every frame, and up to lines of about 512
   pixels. Scaled down, text stays smooth to about a quarter of its size.
 - Frames packed side by side in one image can bleed into each other when they are drawn small with

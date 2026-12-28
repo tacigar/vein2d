@@ -145,7 +145,7 @@ pub fn Font.label(mut f: Font, mut r: vein2d.sdl.Renderer, text: str, style: Sty
             }
         }
     }
-    let label = vein2d.Label { parts, width: width / f.density, height: lines.len().to_f32() * line_height / f.density }
+    let label = vein2d.Label { parts, width: width / f.density, height: lines.len().to_f32() * line_height / f.density, pixel: 1.0 / f.density }
     label.margin = overhang(label)
     if !f.pages.is_empty() {
         // The first page stays as long as the font, and no other font has it.

@@ -181,3 +181,19 @@ test "an enlarged label asks once for each glyph, and uses the answer from then 
     l.push_label(label, 1.0, twice)
     assert l.textures() == [A] && l.take_wanted(5) == [size]
 }
+
+test "a label lines up with the pixels unless it is turned, scaled or told not to" {
+    let part = Placed { sprite: Sprite { texture: TextureId { raw: 1 }, width: 4.0, height: 4.0, anchor_x: 0.0, anchor_y: 0.0 }, x: 1.0, y: 0.0 }
+    let label = Label { parts: [part], width: 5.0, height: 4.0, anchor_x: 0.5, anchor_y: 0.5, pixel: 0.5 }
+    let place = Transform.at(10.3, 20.1)
+    let l = DrawList.new()
+    l.push_label(label, 1.0, place)
+    // Its corner is at 7.8 and 18.1, and the letter 1 further right.
+    assert l.instances()[4] == 9.0 && l.instances()[5] == 18.0
+    l.clear()
+    l.push_label(Label { pixel: 0.0, ..label.clone() }, 1.0, place)
+    assert std.f32.abs(l.instances()[4] - 8.8) < 0.001 && std.f32.abs(l.instances()[5] - 18.1) < 0.001
+    l.clear()
+    l.push_label(label, 1.0, Transform.from_parts(10.3, 20.1, 0.0, 2.0, 2.0))
+    assert std.f32.abs(l.instances()[4] - 7.3) < 0.001
+}

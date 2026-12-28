@@ -209,3 +209,34 @@ test "a wrapped label stays within its width, and keeps the line breaks in the t
         assert font.label(mut r, text, wrap: 1000.0)?.width == free.width
     }
 }
+
+@target(os: "macos")
+test "a label between pixels is as crisp as one on them, also on a dense display" {
+    provide { sdl3.Sdl, coretext.CoreText } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = vein2d.sdl.Renderer.new(sdl3.Device.open(true)?, sdl3.RGBA8, .Linear)?
+        defer vein2d.sdl.Renderer.close(move r)
+        for density in [1.0f32, 2.0] {
+            let font = Font.system(17.0, density)?
+            defer Font.close(move font, mut r)
+            let label = font.label(mut r, "形をHI", .{})?
+            let pictures: Vec<Vec<u8>> = []
+            let off = 0.4 / density
+            for (label, x, y) in [(label.clone(), 4.0f32, 6.0f32), (label.clone(), 4.0 + off, 6.0 - off), (vein2d.Label { pixel: 0.0, ..label.clone() }, 4.0 + off, 6.0 - off)] {
+                let list = vein2d.DrawList.new()
+                list.push_label(label, 1.0, vein2d.Transform.at(x, y))
+                let target = r.device().create_target_texture(SIZE, SIZE)?
+                defer r.device().release_texture(move target)
+                let commands = r.device().commands()?
+                let size = SIZE.to_f32() / density
+                let drawn = try r.draw(commands, target.target(), size, size, vein2d.Color { r: 0.0, g: 0.0, b: 0.0 }, list)
+                sdl3.Commands.submit(move commands)?
+                drawn?
+                pictures.push(r.device().read_pixels(target)?)
+            }
+            assert pictures[0] == pictures[1] && pictures[0] != pictures[2]
+            assert soft(pictures[2]) > soft(pictures[0])
+        }
+    }
+}
