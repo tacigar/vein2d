@@ -245,6 +245,27 @@ pub fn main() -> u8 {
 
 `sheet.sprite()` なら画像全体、`sheet.part(...)` なら一部だけを出します。大きなドット絵をくっきり見せたいときは、窓を開くときの `.Linear` を `.Nearest` に変えます。
 
+## 自分のプロジェクトで使う
+
+このリポジトリの外に、自分のプロジェクトを作ることもできます。次の順に実行します。`vein2d.sdl` と `vein2d.text` は `sdl3` と `coretext` を使うので、後に足します。
+
+```sh
+blood new hello
+cd hello
+vein2d() { blood pkg add https://github.com/tacigar/vein2d.git --branch=main "$@"; }
+vein2d --name=vein2d --path=pkg/vein2d
+vein2d --name=sdl3 --path=pkg/sdl3 --allow-ffi
+vein2d --name=coretext --path=pkg/coretext --allow-ffi
+vein2d --name=vein2d.sdl --path=pkg/vein2d_sdl --allow-ffi
+vein2d --name=vein2d.text --path=pkg/vein2d_text --allow-ffi
+blood pkg add image
+```
+
+あとは `main.blood` に1節のプログラムを書き、先頭を `namespace hello` に変えて、`blood run` で動かします。6節の画像は、自分のプロジェクトに置いたファイルの場所に書き換えてください。
+
+- リポジトリが非公開の間は、GitHubから取得できる認証が手元に必要です。
+- 使う版は `package.lock` に記録されます。新しい版にするときは `blood pkg update` を実行します。
+
 ## もっと表現する
 
 どれも `Node` か `Shape` の項目を足すだけです。

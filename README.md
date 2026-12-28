@@ -18,7 +18,7 @@ macOS 15+ on Apple Silicon, Blood 0.0.25, Xcode Command Line Tools and `brew ins
 ## Learn it
 
 [docs/guide.md](docs/guide.md) (in Japanese) builds one program step by step: shapes, text, clicks,
-motion, a camera and pictures.
+motion, a camera and pictures. It also shows how to use vein2d from a project of your own.
 
 ## Try it
 
