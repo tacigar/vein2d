@@ -272,3 +272,11 @@ test "music starts, changes and stops while sounds play" {
         speaker.start_music([0.1], .Mono, .{})?
     }
 }
+
+@target(os: "macos")
+test "the program knows its own folder" {
+    provide { Sdl } {
+        let path = base_path()?
+        assert path.starts_with("/") && path.ends_with("/")
+    }
+}

@@ -134,6 +134,7 @@ pub extern service Sdl {
     priv fn raw_init(flags: u32) -> bool = "SDL_Init"
     priv fn raw_quit() = "SDL_Quit"
     priv fn raw_error() -> std.ffi.CStr = "SDL_GetError"
+    priv fn raw_base_path() -> Option<std.ffi.CStr> = "SDL_GetBasePath"
     priv fn raw_ticks_ns() -> u64 = "SDL_GetTicksNS"
     priv fn raw_delay_ns(ns: u64) = "SDL_DelayPrecise"
     priv fn raw_poll_event(mut out: RawEvent) -> bool = "bsdl_poll_event"
@@ -218,6 +219,13 @@ priv fn created<T: ?Discard>(move handle: Option<T>) -> T needs { Sdl } fails { 
 pub fn init() needs { Sdl } fails { Error } { check(Sdl.raw_init(INIT_VIDEO))? }
 
 pub fn quit() needs { Sdl } { Sdl.raw_quit() }
+
+/// The folder, ending with a slash, where the program's own files are: `Contents/Resources` of a macOS
+/// app, or else the folder that the program is in. Needs no `init`.
+pub fn base_path() -> str needs { Sdl } fails { Error } {
+    let .Some(path) = Sdl.raw_base_path() else { fail last_error() }
+    path.to_str() ?? fail Error { message: "the program's folder is not UTF-8" }
+}
 
 /// Nanoseconds since SDL started.
 pub fn ticks_ns() -> u64 needs { Sdl } { Sdl.raw_ticks_ns() }
