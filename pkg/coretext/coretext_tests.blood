@@ -118,3 +118,37 @@ test "scale enlarges the glyph around its origin" {
         assert any_pixel(pixels[last..last + area.width.to_u64() * 4], { _, _, _, a => a > 0 })
     }
 }
+
+@target(os: "macos")
+test "text breaks between words, and inside one only if it is too wide by itself" {
+    provide { CoreText } {
+        let font = Font.system(32.0)?
+        defer Font.close(move font)
+        let word = font.shape("hello")?
+        // The space at the break is gone, so both lines are as wide as the word alone.
+        let lines = font.shape_within("hello hello", word.width * 1.5)?
+        assert lines.len() == 2 && lines[0].glyphs.len() == 5 && lines[1].glyphs.len() == 5
+        assert std.f32.abs(lines[0].width - word.width) < 0.01
+        assert font.shape_within("hello hello", 1000.0)?.len() == 1
+        assert font.shape_within("", 10.0)?.len() == 1
+        let split = font.shape_within("hello", word.width * 0.6)?
+        assert split.len() == 2 && split[0].glyphs.len() + split[1].glyphs.len() == 5
+        for line in split { assert line.width <= word.width * 0.6 }
+        // Too narrow for anything: one character each, however many bytes it has.
+        assert font.shape_within("a血🩸é", 1.0)?.len() == 4
+    }
+}
+
+@target(os: "macos")
+test "a Japanese line doesn't start with a full stop" {
+    provide { CoreText } {
+        let font = Font.system(32.0)?
+        defer Font.close(move font)
+        let three = font.shape("血血血")?.width
+        let stop = font.shape("。")?.glyphs[0].id
+        // Three fit, but the stop would then come first on the next line, so it takes one along.
+        let lines = font.shape_within("血血血。", three + 1.0)?
+        assert lines.len() == 2 && lines[0].glyphs.len() == 2
+        assert lines[1].glyphs.len() == 2 && lines[1].glyphs[1].id == stop
+    }
+}

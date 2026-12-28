@@ -28,6 +28,12 @@ typedef struct {
     uint32_t height;
 } bct_box;
 
+/* Mirrors `Piece` in coretext.blood. */
+typedef struct {
+    uint64_t start;
+    uint64_t end;
+} bct_piece;
+
 static CFMutableArrayRef wrap(CTFontRef font) {
     if (!font) return NULL;
     CFMutableArrayRef fonts = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
@@ -68,20 +74,75 @@ static uint32_t font_index(CFMutableArrayRef fonts, CTFontRef font) {
     return (uint32_t)count;
 }
 
-/* Writes up to `capacity` glyphs and returns how many the line has, or -1 on failure. */
-int64_t bct_shape(CFMutableArrayRef fonts, const uint8_t *text, size_t length, bct_glyph *out,
-                  size_t capacity, float *width) {
-    *width = 0;
-    int64_t total = -1;
+/* NULL if the text isn't UTF-8. */
+static CFAttributedStringRef attributed_text(CFMutableArrayRef fonts, const uint8_t *text,
+                                             size_t length) {
     CFStringRef string =
         CFStringCreateWithBytes(NULL, text, (CFIndex)length, kCFStringEncodingUTF8, false);
-    if (!string) return -1;
+    if (!string) return NULL;
     const void *keys[] = {kCTFontAttributeName};
     const void *values[] = {CFArrayGetValueAtIndex(fonts, 0)};
     CFDictionaryRef attributes = CFDictionaryCreate(
         NULL, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFAttributedStringRef attributed =
         attributes ? CFAttributedStringCreate(NULL, string, attributes) : NULL;
+    if (attributes) CFRelease(attributes);
+    CFRelease(string);
+    return attributed;
+}
+
+/* Splits the text into lines at most `width` wide, as byte ranges without the spaces at a break.
+ * Writes up to `capacity` of them and returns how many there are, or -1 on failure. */
+int64_t bct_break(CFMutableArrayRef fonts, const uint8_t *text, size_t length, float width,
+                  bct_piece *out, size_t capacity) {
+    CFAttributedStringRef attributed = attributed_text(fonts, text, length);
+    if (!attributed) return -1;
+    CTTypesetterRef typesetter = CTTypesetterCreateWithAttributedString(attributed);
+    int64_t total = -1;
+    if (typesetter) {
+        total = 0;
+        CFStringRef string = CFAttributedStringGetString(attributed);
+        CFCharacterSetRef spaces = CFCharacterSetGetPredefined(kCFCharacterSetWhitespace);
+        CFIndex units = CFStringGetLength(string);
+        /* CoreText counts UTF-16 units; `byte` follows `at` through the UTF-8. */
+        CFIndex at = 0;
+        size_t byte = 0;
+        while (at < units) {
+            CFIndex next = at + CTTypesetterSuggestLineBreak(typesetter, at, width);
+            if (next <= at) {
+                /* Not even one character fits. */
+                CFRange whole = CFStringGetRangeOfComposedCharactersAtIndex(string, at);
+                next = whole.location + whole.length;
+            }
+            if (next > units) next = units;
+            CFIndex shown = next;
+            if (next < units) {
+                while (shown > at && CFCharacterSetIsCharacterMember(
+                                         spaces, CFStringGetCharacterAtIndex(string, shown - 1)))
+                    shown--;
+            }
+            bct_piece piece = {byte, byte};
+            while (at < next) {
+                uint8_t lead = text[byte];
+                byte += lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+                at += lead < 0xF0 ? 1 : 2;
+                if (at <= shown) piece.end = byte;
+            }
+            if ((size_t)total < capacity) out[total] = piece;
+            total++;
+        }
+        CFRelease(typesetter);
+    }
+    CFRelease(attributed);
+    return total;
+}
+
+/* Writes up to `capacity` glyphs and returns how many the line has, or -1 on failure. */
+int64_t bct_shape(CFMutableArrayRef fonts, const uint8_t *text, size_t length, bct_glyph *out,
+                  size_t capacity, float *width) {
+    *width = 0;
+    int64_t total = -1;
+    CFAttributedStringRef attributed = attributed_text(fonts, text, length);
     CTLineRef line = attributed ? CTLineCreateWithAttributedString(attributed) : NULL;
     if (line) {
         total = 0;
@@ -104,8 +165,6 @@ int64_t bct_shape(CFMutableArrayRef fonts, const uint8_t *text, size_t length, b
         CFRelease(line);
     }
     if (attributed) CFRelease(attributed);
-    if (attributes) CFRelease(attributes);
-    CFRelease(string);
     return total;
 }
 

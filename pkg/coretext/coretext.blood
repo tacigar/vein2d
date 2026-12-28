@@ -45,6 +45,10 @@ pub struct Look {
     scale: f32 = 1.0
 }
 
+/// Where a line starts and ends in the text, in bytes.
+@repr(C) @derive(Copy)
+priv struct Piece { start: u64 = 0, end: u64 = 0 }
+
 pub struct Line { glyphs: Vec<Glyph>, width: f32 }
 
 /// The C functions, for the wrappers below.
@@ -54,6 +58,7 @@ pub extern service CoreText {
     priv fn raw_close(f: u64) = "bct_close"
     priv fn raw_metrics(f: Font, mut out: Metrics) = "bct_metrics_of"
     priv fn raw_shape(f: Font, text: [u8], mut out: [Glyph], mut width: f32) -> i64 = "bct_shape"
+    priv fn raw_break(f: Font, text: [u8], width: f32, mut out: [Piece]) -> i64 = "bct_break"
     priv fn raw_box(f: Font, font: u32, id: u32, outline: f32, scale: f32, mut out: Box) = "bct_box_of"
     priv fn raw_draw(f: Font, font: u32, id: u32, outline: f32, scale: f32, area: Box, mut out: [u8]) -> bool = "bct_draw"
 }
@@ -87,7 +92,27 @@ pub fn Font.metrics(f: Font) -> Metrics needs { CoreText } {
 
 /// Places the glyphs of one line of text, with kerning, ligatures and right-to-left scripts.
 pub fn Font.shape(f: Font, text: str) -> Line needs { CoreText } fails { Error } {
+    f.shape_bytes(text)?
+}
+
+/// Splits `text` into lines at most `width` wide, and places the glyphs of each. Breaks follow the
+/// rules of the language, so a Japanese line doesn't start with "。". A word that is too wide by
+/// itself is split. Spaces at a break are left out. Shapes text that fits only once.
+pub fn Font.shape_within(f: Font, text: str, width: f32) -> Vec<Line> needs { CoreText } fails { Error } {
     let bytes: [u8] = text
+    let whole = f.shape_bytes(bytes)?
+    if whole.width <= width { return [whole] }
+    // A line has at least one byte.
+    let pieces: Vec<Piece> = Vec.filled(bytes.len(), Piece {})
+    let count = CoreText.raw_break(f, bytes, width, mut pieces)
+    if count < 0 { fail .Failed }
+    pieces.truncate(count.to_u64())
+    let lines: Vec<Line> = Vec.with_capacity(pieces.len())
+    for p in pieces { lines.push(f.shape_bytes(bytes[p.start..p.end])?) }
+    lines
+}
+
+priv fn Font.shape_bytes(f: Font, bytes: [u8]) -> Line needs { CoreText } fails { Error } {
     // Almost every line has at most one glyph per byte; the loop covers the rest.
     loop (capacity: u64 = std.num.max(bytes.len(), 1)) {
         let glyphs: Vec<Glyph> = Vec.filled(capacity, Glyph {})
