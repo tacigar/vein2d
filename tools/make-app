@@ -1,0 +1,93 @@
+#!/bin/sh
+# Makes a macOS app that runs without Homebrew, Blood or this repository:
+#
+#   tools/make-app PACKAGE NAME [ICON.png [FILE...]]
+#   tools/make-app meadow Meadow examples/meadow/icon.png examples/slime/slime.png
+#
+# builds PACKAGE.main into build/NAME.app. ICON is square, best with 1024 pixels, or "" for none. Each
+# FILE keeps its path from here inside the app's resources; `sdl3.base_path()` tells where those are.
+# VERSION=1.2 tools/make-app ... sets the version, which is 1.0 otherwise.
+set -eu
+[ $# -ge 2 ] || { sed -n '4,5p' "$0" | cut -c3- >&2; exit 2; }
+package=$1
+name=$2
+icon=${3:-}
+[ $# -le 3 ] && shift $# || shift 3
+# These end up in file names and in XML.
+case "$package$name${VERSION:-}" in *[!A-Za-z0-9\ ._-]*) echo "make-app: only letters, digits, spaces and . _ - in names" >&2; exit 2 ;; esac
+cd "$(dirname "$0")/.."
+PATH="$PATH:$HOME/.blood/bin"
+
+work=build/make-app
+rm -rf "$work"
+app="$work/$name.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
+program="$app/Contents/MacOS/$package"
+blood build "$package.main" --release -o "$program"
+
+# Takes along each library that isn't part of macOS, and those that it needs in turn.
+bundle() {
+    otool -L "$1" | awk 'NR > 1 { print $1 }' | while read -r library; do
+        case "$library" in /usr/lib/* | /System/* | @*) continue ;; esac
+        file=$(basename "$library")
+        copy="$app/Contents/Frameworks/$file"
+        install_name_tool -change "$library" "@executable_path/../Frameworks/$file" "$1" 2>/dev/null
+        [ -e "$copy" ] && continue
+        cp "$library" "$copy"
+        chmod u+w "$copy"
+        install_name_tool -id "@executable_path/../Frameworks/$file" "$copy" 2>/dev/null
+        license="$(dirname "$library")/../LICENSE.txt"
+        if [ -e "$license" ]; then cp "$license" "$app/Contents/Resources/LICENSE-$file.txt"; fi
+        bundle "$copy"
+        codesign --force --sign - "$copy" 2>/dev/null
+    done
+}
+bundle "$program"
+
+for file in "$@"; do
+    case "$file" in /* | *..*) echo "make-app: $file is not a path below the repository" >&2; exit 2 ;; esac
+    mkdir -p "$app/Contents/Resources/$(dirname "$file")"
+    cp "$file" "$app/Contents/Resources/$file"
+done
+
+if [ -n "$icon" ]; then
+    mkdir "$work/icon.iconset"
+    for size in 16 32 128 256 512; do
+        sips -z $size $size "$icon" --out "$work/icon.iconset/icon_${size}x$size.png" >/dev/null
+        sips -z $((size * 2)) $((size * 2)) "$icon" --out "$work/icon.iconset/icon_${size}x$size@2x.png" >/dev/null
+    done
+    iconutil -c icns "$work/icon.iconset" -o "$app/Contents/Resources/icon.icns"
+fi
+
+oldest=$(otool -l "$program" | awk '$1 == "minos" { print $2; exit }')
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>$package</string>
+    <key>CFBundleIdentifier</key><string>vein2d.$package</string>
+    <key>CFBundleName</key><string>$name</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>${VERSION:-1.0}</string>
+    <key>CFBundleVersion</key><string>${VERSION:-1.0}</string>
+    <key>CFBundleIconFile</key><string>icon</string>
+    <key>LSMinimumSystemVersion</key><string>$oldest</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+plutil -lint -s "$app/Contents/Info.plist"
+
+# Signed without a developer account: enough for Apple Silicon to run it, not for Gatekeeper on
+# another Mac.
+codesign --force --sign - "$app" 2>/dev/null
+codesign --verify --deep --strict "$app"
+if otool -L "$program" "$app"/Contents/Frameworks/* | grep -E "^[[:space:]]+/(opt|usr/local)/"; then
+    echo "make-app: the app still needs the libraries above" >&2
+    exit 1
+fi
+rm -rf "build/$name.app"
+mv "$app" "build/$name.app"
+rm -rf "$work"
+echo "build/$name.app ($(du -sh "build/$name.app" | cut -f1 | tr -d ' '))"

@@ -315,6 +315,19 @@ speaker.start_music(song, .Stereo, volume: 0.6)?   // 止めるまで繰り返�
 speaker.play(hit, volume: 0.8, pitch: 1.2)?        // 重ねて鳴らせる
 ```
 
+## アプリにする
+
+`tools/make-app` は、ダブルクリックで動くアプリを作ります。SDL3や画像も中に入るので、Homebrewのない場所でも動きます。
+
+```sh
+tools/make-app パッケージ名 アプリ名 アイコン.png 入れるファイル...
+tools/make-app meadow Meadow examples/meadow/icon.png examples/slime/slime.png
+```
+
+できあがりは `build/Meadow.app` です。入れたファイルは、`sdl3.base_path()` が返すフォルダの下に、同じ道筋で置かれます。`"${sdl3.base_path()?}examples/slime/slime.png"` のように読みます。`meadow` の `read_own` は、アプリでもリポジトリからの実行でも読める書き方の例です。
+
+Appleの開発者登録による署名はしていません。ほかのMacでは最初に開くときに止められるので、「システム設定」の「プライバシーとセキュリティ」で許可してもらう必要があります。
+
 ## 速く保つには
 
 - ものがたくさんある世界では、まとまりごとに親ノードを作り、`extent` に全体を囲む四角を入れます。画面の外にあるまとまりは、まるごと飛ばされます。

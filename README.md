@@ -46,6 +46,15 @@ blood build sprites.main -o build/sprites && ./build/sprites 100000 600
 blood build crowd.main -o build/crowd && ./build/crowd bench
 ```
 
+## Making an app
+
+```sh
+tools/make-app meadow Meadow examples/meadow/icon.png examples/slime/slime.png
+```
+
+builds `build/Meadow.app`, which brings SDL3 and its files along. It isn't signed with a developer
+account, so on another Mac the first start has to be allowed in the system settings.
+
 ## Before a push
 
 `git config core.hooksPath .githooks`, once per clone, makes `git push` run `blood check`, `blood lint`
