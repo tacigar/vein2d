@@ -1,0 +1,84 @@
+/// 3600 cards behind a React page: drag to move, and zoom with the wheel or two fingers. The page
+/// sends "all" or "card", and is told the zoom in percent and the size of the view.
+namespace cards_view
+
+priv const SIDE: u64 = 60
+
+/// Handles what happened since the last frame. Returns false once the view should close.
+priv fn handle_inputs(host: vein2d.electron.Host, mut camera: vein2d.Camera, cards: vein2d.Rect, mut mouse: (f32, f32)) -> bool needs { vein2d.electron.Bridge } {
+    while host.poll() is .Some(input) {
+        match input {
+            .Close => return false
+            .Message { text } => {
+                let timing = vein2d.Timing { seconds: 0.8, ease: .InOut }
+                if text == "all" { camera.go_to_fit(cards, 20.0, timing) }
+                if text == "card" { camera.go_to(30.0 * crowd.SPACING, 30.0 * crowd.SPACING, 2.0, timing) }
+            }
+            .Event { event } => match event {
+                .MouseDown { button, x, y } if button == sdl3.BUTTON_LEFT => {
+                    mouse = (x, y)
+                    camera.hold()
+                }
+                .MouseUp { button, .. } if button == sdl3.BUTTON_LEFT => camera.release()
+                .MouseMove { x, y } => {
+                    if camera.is_held() { camera.drag(x - mouse.0, y - mouse.1) }
+                    mouse = (x, y)
+                }
+                .Wheel { y, .. } => camera.zoom(std.f32.exp(y * 0.1), mouse.0, mouse.1)
+                .Pinch { scale } => camera.zoom(scale, mouse.0, mouse.1)
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
+priv fn show(host: vein2d.electron.Host) needs { vein2d.electron.Bridge, sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } {
+    let window = host.open_window(.Linear)?
+    defer vein2d.sdl.Window.close(move window)
+    let font = vein2d.text.Font.system(16.0, window.pixel_density())?
+    defer vein2d.text.Font.close(move font, mut window.renderer)
+    let scene = vein2d.Scene.new()
+    let world = scene.add(scene.root(), vein2d.Node {})
+    let icons = crowd.add_icons(mut window.renderer)?
+    crowd.add_cards(mut scene, world, SIDE, .{ effects: true }, icons, mut font, mut window.renderer)?
+
+    let side = SIDE.to_f32() * crowd.SPACING
+    let cards = vein2d.Rect { x: -crowd.SPACING / 2.0, y: -crowd.SPACING / 2.0, width: side, height: side }
+    let camera = vein2d.Camera.new(0.05, 8.0)
+    camera.limits = .Some(cards)
+    let (first_width, first_height) = window.size()?
+    camera.resize(first_width, first_height)
+    camera.fit(cards, 20.0)
+
+    let list = vein2d.DrawList.new()
+    let mouse: (f32, f32) = (0.0, 0.0)
+    let told = ""
+    while handle_inputs(host, mut camera, cards, mut mouse) {
+        let (width, height) = window.size()?
+        camera.resize(width, height)
+        camera.step(window.frame_time())
+        scene.update(world) { mut n => camera.place(mut n) }
+        let percent = std.f32.round(camera.scale * 100.0).to_u64()
+        let news = "$percent ${width.to_u64()} ${height.to_u64()}"
+        if news != told {
+            host.send(news)
+            told = news
+        }
+        list.begin(width, height)
+        scene.draw(mut list)
+        font.sharpen(mut window.renderer, mut list)?
+        let _ = window.draw(vein2d.Color { r: 0.3, g: 0.32, b: 0.38 }, list)?
+    }
+}
+
+@export("vein_view_run")
+pub fn run(raw: u64) {
+    provide { vein2d.electron.Bridge, sdl3.Sdl, coretext.CoreText } {
+        let host = vein2d.electron.Host.new(raw)
+        try { show(host)? } catch {
+            sdl3.Error { message } => host.send("SDL: $message")
+            coretext.Error.BadFont | coretext.Error.Failed => host.send("CoreText couldn't make the text")
+        }
+    }
+}

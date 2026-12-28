@@ -1,0 +1,10 @@
+/// `vein2d.electron`: views that draw inside an Electron window. macOS only for now.
+Package {
+    name: "vein2d.electron"
+    caps: []
+    ffi: Ffi { symbols: ["vein_host_*"], macos: Link { c_sources: ["host.c"], c_flags: ["-std=c11", "-Wall", "-Wextra", "-Werror"] } }
+    deps: [
+        Dep { name: "sdl3", allow_ffi: true },
+        Dep { name: "vein2d.sdl", allow_ffi: true },
+    ]
+}

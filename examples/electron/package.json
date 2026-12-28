@@ -1,0 +1,20 @@
+{
+  "name": "vein2d-electron-example",
+  "version": "0.0.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "build": "../../tools/make-electron-view cards_view && esbuild app.jsx --bundle --preserve-symlinks --jsx=automatic --define:process.env.NODE_ENV=\\\"production\\\" --outfile=out.js --log-level=warning",
+    "start": "npm run build && electron .",
+    "check": "npm run build && electron check.js"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "vein2d-electron": "file:../../pkg/vein2d_electron/js"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "esbuild": "^0.28.2"
+  }
+}

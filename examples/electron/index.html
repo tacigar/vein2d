@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'">
+<title>vein2d in Electron</title>
+<style>
+  html, body, #root { height: 100%; margin: 0; background: transparent; }
+  body { font: 14px system-ui; color: #eee; overflow: hidden; user-select: none; }
+  .page { display: flex; height: 100%; }
+  .side { width: 220px; box-sizing: border-box; padding: 52px 16px 16px; background: #14161e; }
+  .cards { flex: 1; }
+  .closed { background: #1c1f2a; }
+  .panel { position: absolute; right: 20px; bottom: 20px; padding: 12px; border-radius: 14px; background: #14161ec0; }
+  button { margin: 0 8px 8px 0; padding: 8px 14px; border: 0; border-radius: 8px; background: #5865f2; color: #fff; font: inherit; }
+  input { width: 100%; box-sizing: border-box; padding: 8px; }
+</style>
+<div id="root"></div>
+<script src="out.js"></script>

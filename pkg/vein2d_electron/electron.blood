@@ -1,0 +1,65 @@
+/// The Blood side of a view inside an Electron window.
+///
+/// A view is a library with one exported function, `vein_view_run(host: u64)`, which draws until its
+/// `Host` says `.Close`. It runs on a thread of its own, so it goes on while JavaScript is busy.
+/// `examples/electron` is a whole one.
+namespace vein2d.electron
+
+/// The view's side of the connection to `js/main.js`.
+@derive(Copy)
+pub struct Host { priv raw: u64 }
+
+pub enum Input {
+    /// The mouse over the view, but not over what the page shows in front of it. Positions are in
+    /// points from the view's top left. There are no keys: the page gets those, and can send messages.
+    Event { event: sdl3.Event }
+    /// A text from the page's `send`.
+    Message { text: str }
+    /// The view is going away. Return from `vein_view_run` soon: Electron waits for it.
+    Close
+}
+
+/// Mirrors `vein_input` in host.h.
+@repr(C) @derive(Copy)
+priv struct RawInput { kind: u32 = 0, button: u32 = 0, size: u32 = 0, x: f32 = 0.0, y: f32 = 0.0 }
+
+pub extern service Bridge {
+    priv fn raw_view(host: u64) -> u64 = "vein_host_view"
+    priv fn raw_next(host: u64, mut out: RawInput) -> bool = "vein_host_next"
+    priv fn raw_message(host: u64, mut out: [u8]) = "vein_host_message"
+    priv fn raw_send(host: u64, text: [u8]) = "vein_host_send"
+}
+
+/// `raw` is what `vein_view_run` was given.
+pub fn Host.new(raw: u64) -> Host { Host { raw } }
+
+/// Opens the area that the page has set aside for the view. `Window.size` follows it.
+pub fn Host.open_window(h: Host, filter: sdl3.Filter) -> vein2d.sdl.Window needs { Bridge, sdl3.Sdl } fails { sdl3.Error } {
+    vein2d.sdl.Window.open_in(Bridge.raw_view(h.raw), filter)?
+}
+
+/// The next thing that happened, or `.None` once everything is handled.
+pub fn Host.poll(h: Host) -> Option<Input> needs { Bridge } {
+    let raw = RawInput {}
+    if !Bridge.raw_next(h.raw, mut raw) { return .None }
+    let RawInput { kind, button, size, x, y } = raw
+    let input: Input = match kind {
+        1 => .Event { event: .MouseMove { x, y } }
+        2 => .Event { event: .MouseDown { button, x, y } }
+        3 => .Event { event: .MouseUp { button, x, y } }
+        4 => .Event { event: .Wheel { x, y } }
+        5 => .Event { event: .Pinch { scale: x } }
+        6 => {
+            let bytes: Vec<u8> = Vec.filled(size.to_u64(), 0)
+            Bridge.raw_message(h.raw, mut bytes)
+            // Always UTF-8: Node made it from a JavaScript string.
+            .Message { text: bytes.to_str() ?? "" }
+        }
+        _ => .Close
+    }
+    .Some(input)
+}
+
+/// Sends a text to the page's `onMessage`. Sending every frame is fine for a few numbers, but the page
+/// has to handle each one.
+pub fn Host.send(h: Host, text: str) needs { Bridge } { Bridge.raw_send(h.raw, std.bytes.of_str(text)) }

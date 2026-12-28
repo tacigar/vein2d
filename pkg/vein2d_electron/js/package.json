@@ -1,0 +1,15 @@
+{
+  "name": "vein2d-electron",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Puts vein2d views behind the page of an Electron window",
+  "exports": {
+    "./main": "./main.js",
+    "./preload": "./preload.js",
+    "./react": "./react.mjs"
+  },
+  "peerDependencies": {
+    "electron": ">=35",
+    "react": ">=19"
+  }
+}
