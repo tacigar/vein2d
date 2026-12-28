@@ -1,4 +1,5 @@
-/// Drag to move around 3600 cards, and zoom with the wheel or two fingers. `crowd bench` measures
+/// Drag to move around 3600 cards, and zoom with the wheel or two fingers. A right click goes to a
+/// card, and another one back. `crowd bench` measures
 /// drawing instead, without a window.
 namespace crowd
 
@@ -79,6 +80,16 @@ priv fn handle_events(mut camera: vein2d.Camera, mut mouse: (f32, f32)) -> bool 
             .KeyDown { key } if key == sdl3.KEY_ESCAPE => return false
             .MouseDown { button, .. } if button == sdl3.BUTTON_LEFT => camera.hold()
             .MouseUp { button, .. } if button == sdl3.BUTTON_LEFT => camera.release()
+            // Goes to the card under the mouse, or back out to all of them.
+            .MouseDown { button, x, y } if button == sdl3.BUTTON_RIGHT => {
+                let timing = vein2d.Timing { seconds: 0.8, ease: .InOut }
+                if camera.scale > 1.5 && camera.limits is .Some(cards) {
+                    camera.go_to_fit(cards, 20.0, timing)
+                } else {
+                    let (world_x, world_y) = camera.to_world(x, y)
+                    camera.go_to(std.f32.round(world_x / SPACING) * SPACING, std.f32.round(world_y / SPACING) * SPACING, 3.0, timing)
+                }
+            }
             .MouseMove { x, y } => {
                 if camera.is_held() { camera.drag(x - mouse.0, y - mouse.1) }
                 mouse = (x, y)
@@ -107,7 +118,10 @@ priv fn explore(max_frames: u64, zoom: u64) needs { sdl3.Sdl, coretext.CoreText 
     let camera = vein2d.Camera.new(0.05, 8.0)
     let (width, height) = window.size()?
     let side = SIDE.to_f32() * SPACING
-    camera.fit(vein2d.Rect { x: -SPACING / 2.0, y: -SPACING / 2.0, w: side, h: side }, width, height, 20.0)
+    let cards = vein2d.Rect { x: -SPACING / 2.0, y: -SPACING / 2.0, w: side, h: side }
+    camera.limits = .Some(cards)
+    camera.resize(width, height)
+    camera.fit(cards, 20.0)
     if zoom > 0 { camera.zoom(zoom.to_f32() / 100.0 / camera.scale, width / 2.0, height / 2.0) }
 
     let mouse: (f32, f32) = (width / 2.0, height / 2.0)
@@ -116,10 +130,11 @@ priv fn explore(max_frames: u64, zoom: u64) needs { sdl3.Sdl, coretext.CoreText 
     let frames: u64 = 0
     while frames < max_frames && handle_events(mut camera, mut mouse) {
         let now = sdl3.ticks_ns()
+        let (w, h) = window.size()?
+        camera.resize(w, h)
         camera.step((now - previous).to_f32() / 1000000000.0)
         previous = now
         scene.update(world) { mut n => camera.place(mut n) }
-        let (w, h) = window.size()?
         list.clear()
         list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w, h }))
         scene.draw(mut list)

@@ -36,6 +36,7 @@ priv fn run() needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } fails { sdl3.Err
     let count: u64 = 0
     let motions = vein2d.Motions.new()
     let camera = vein2d.Camera.new(0.25, 8.0)
+    camera.limits = .Some(vein2d.Rect { x: -400.0, y: -250.0, w: 1600.0, h: 1000.0 })
     let last_mouse: (f32, f32) = (0.0, 0.0)
     let sheet = window.add_image(std.sys.Fs.read("examples/slime/slime.png")?)?
     let slime = sheet.part(vein2d.Rect { x: 0.0, y: 0.0, w: sheet.width / 4.0, h: sheet.height })
@@ -74,6 +75,8 @@ priv fn run() needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } fails { sdl3.Err
         motions.step(mut scene, seconds)
         if camera.is_held() { camera.drag(mouse.0 - last_mouse.0, mouse.1 - last_mouse.1) }
         last_mouse = mouse
+        let (screen_width, screen_height) = window.size()?
+        camera.resize(screen_width, screen_height)
         camera.step(seconds)
         scene.update(world) { mut n => camera.place(mut n) }
 

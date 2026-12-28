@@ -195,6 +195,7 @@ pub fn main() -> u8 {
 ```blood
     // ① 準備
     let camera = vein2d.Camera.new(0.25, 8.0)
+    camera.limits = .Some(vein2d.Rect { x: -400.0, y: -250.0, w: 1600.0, h: 1000.0 })
     let last_mouse: (f32, f32) = (0.0, 0.0)
 ```
 
@@ -210,6 +211,8 @@ pub fn main() -> u8 {
         // ③ 毎コマ
         if camera.is_held() { camera.drag(mouse.0 - last_mouse.0, mouse.1 - last_mouse.1) }
         last_mouse = mouse
+        let (screen_width, screen_height) = window.size()?
+        camera.resize(screen_width, screen_height)
         camera.step(seconds)
         scene.update(world) { mut n => camera.place(mut n) }
 ```
@@ -220,6 +223,14 @@ pub fn main() -> u8 {
 ```
 
 右ボタンで世界をつかんで動かし、ホイールか2本指で拡大縮小します。`font.sharpen` は、拡大した文字を描き直して、くっきりさせます。
+
+`limits` は動ける範囲です。端より先へ引っぱると重くなり、離すと弾んで戻ります。弾ませたくないときは `camera.elastic = false`、範囲を決めないときは `limits` の行を消します。
+
+ほかに、次のことができます。
+
+- `camera.go_to(x, y, 2.0, .{ seconds: 0.8, ease: .InOut })` は、その場所が画面の中央に2倍で映るまで、滑らかに移動します。1回だけ呼びます。
+- `camera.go_to_fit(四角, 20.0, .{ seconds: 0.8 })` は、四角の全体が映るところまで移動します。
+- `camera.follow(x, y)` を `step` の前に毎コマ呼ぶと、少し遅れて滑らかに追いかけます。
 
 メニューのように動かしたくないものは、`world` ではなく `scene.root()` の下に置きます。
 
