@@ -94,11 +94,14 @@ pub extern service Sdl {
     priv fn raw_init(flags: u32) -> bool = "SDL_Init"
     priv fn raw_quit() = "SDL_Quit"
     priv fn raw_error() -> std.ffi.CStr = "SDL_GetError"
+    priv fn raw_ticks_ns() -> u64 = "SDL_GetTicksNS"
+    priv fn raw_delay_ns(ns: u64) = "SDL_DelayPrecise"
     priv fn raw_poll_event(mut out: RawEvent) -> bool = "bsdl_poll_event"
 
     priv fn raw_create_window(title: std.ffi.CStr, w: i32, h: i32, flags: u64) -> Option<Window> = "SDL_CreateWindow"
     priv fn raw_destroy_window(w: u64) = "SDL_DestroyWindow"
 
+    priv fn raw_refresh_rate(w: Window) -> f32 = "bsdl_refresh_rate"
     priv fn raw_window_size(w: Window, mut width: i32, mut height: i32) -> bool = "SDL_GetWindowSize"
 
     priv fn raw_create_device(formats: u32, debug: bool, driver: Option<std.ffi.CStr>) -> Option<Device> = "SDL_CreateGPUDevice"
@@ -158,6 +161,12 @@ pub fn init() needs { Sdl } fails { Error } { check(Sdl.raw_init(INIT_VIDEO))? }
 
 pub fn quit() needs { Sdl } { Sdl.raw_quit() }
 
+/// Nanoseconds since SDL started.
+pub fn ticks_ns() -> u64 needs { Sdl } { Sdl.raw_ticks_ns() }
+
+/// Pauses this thread for `ns` nanoseconds.
+pub fn delay_ns(ns: u64) needs { Sdl } { Sdl.raw_delay_ns(ns) }
+
 /// The next waiting event, or `.None` once the queue is empty.
 pub fn poll_event() -> Option<Event> needs { Sdl } {
     let raw = RawEvent { kind: 0, key: 0 }
@@ -187,6 +196,12 @@ pub fn Window.size(w: Window) -> (i32, i32) needs { Sdl } fails { Error } {
     let height: i32 = 0
     check(Sdl.raw_window_size(w, mut width, mut height))?
     (width, height)
+}
+
+/// Frames per second of the display that shows the window, if SDL knows it.
+pub fn Window.refresh_rate(w: Window) -> Option<f32> needs { Sdl } {
+    let rate = Sdl.raw_refresh_rate(w)
+    if rate > 0.0 { .Some(rate) } else { .None }
 }
 
 /// Opens the GPU. Only Metal is supported for now, because shaders are MSL source.

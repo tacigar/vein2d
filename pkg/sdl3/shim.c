@@ -18,6 +18,12 @@ typedef struct {
 
 #define BSDL_MAX_ATTRIBUTES 16
 
+/* 0 when SDL doesn't know the refresh rate. */
+float bsdl_refresh_rate(SDL_Window *window) {
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    return mode ? mode->refresh_rate : 0.0f;
+}
+
 bool bsdl_poll_event(bsdl_event *out) {
     SDL_Event e;
     if (!SDL_PollEvent(&e)) return false;

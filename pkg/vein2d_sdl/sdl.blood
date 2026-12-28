@@ -124,7 +124,13 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
 }
 
 /// A window with its own renderer.
-pub linear struct Window { priv window: sdl3.Window, priv renderer: Renderer }
+pub linear struct Window {
+    priv window: sdl3.Window
+    priv renderer: Renderer
+    priv vsync: bool
+    /// When the last frame started, in `sdl3.ticks_ns` time.
+    priv last_frame_ns: u64
+}
 
 /// Opens a resizable window of `width` by `height` points.
 pub fn Window.open(title: str, width: i32, height: i32, filter: sdl3.Filter) -> Window needs { sdl3.Sdl } fails { sdl3.Error } {
@@ -137,11 +143,11 @@ pub fn Window.open(title: str, width: i32, height: i32, filter: sdl3.Filter) -> 
     } }
     let format = device.window_format(window)
     let renderer = Renderer.new(move device, format, filter)?
-    Window { window, renderer }
+    Window { window, renderer, vsync: true, last_frame_ns: 0 }
 }
 
 pub fn Window.close(move w: Window) needs { sdl3.Sdl } {
-    let Window { window, renderer } = move w
+    let Window { window, renderer, .. } = move w
     renderer.device.release_window(window)
     Renderer.close(move renderer)
     sdl3.Window.close(move window)
@@ -158,12 +164,27 @@ pub fn Window.size(w: Window) -> (f32, f32) needs { sdl3.Sdl } fails { sdl3.Erro
 }
 
 /// Whether `draw` waits for the display, as it does by default.
-pub fn Window.set_vsync(w: Window, on: bool) needs { sdl3.Sdl } fails { sdl3.Error } {
+pub fn Window.set_vsync(mut w: Window, on: bool) needs { sdl3.Sdl } fails { sdl3.Error } {
     w.renderer.device.set_vsync(w.window, on)?
+    w.vsync = on
+}
+
+/// Keeps vsynced frames from running away. SDL's Metal backend sometimes doesn't wait for the
+/// display, and nothing waits while the window is minimized. The limit is a quarter above the
+/// refresh rate, so it stays out of the way whenever the display does set the pace.
+priv fn Window.pace(mut w: Window) needs { sdl3.Sdl } {
+    if w.vsync {
+        let limit = (w.window.refresh_rate() ?? 60.0) * 1.25
+        let earliest = w.last_frame_ns + (1000000000.0 / limit).to_u64()
+        let now = sdl3.ticks_ns()
+        if w.last_frame_ns > 0 && now < earliest { sdl3.delay_ns(earliest - now) }
+    }
+    w.last_frame_ns = sdl3.ticks_ns()
 }
 
 /// Shows one frame. Returns false if the window had nothing to draw into, such as while minimized.
 pub fn Window.draw(mut w: Window, clear: vein2d.Color, list: vein2d.DrawList) -> bool needs { sdl3.Sdl } fails { sdl3.Error } {
+    w.pace()
     let (width, height) = w.size()?
     let commands = w.renderer.device.commands()?
     defer sdl3.Commands.submit(move commands)?
