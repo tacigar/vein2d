@@ -90,6 +90,14 @@ test "sizes that would overrun a buffer are refused" {
             }
             .Err(_) => {}
         }
+        let wide: Vec<u8> = Vec.filled((MAX_TEXTURE_SIZE + 1).to_u64() * 4, 0)
+        match try device.create_texture(MAX_TEXTURE_SIZE + 1, 1, wide) {
+            .Ok(t) => {
+                device.release_texture(move t)
+                assert false
+            }
+            .Err(_) => {}
+        }
         let stream = device.create_stream_buffer(2)?
         defer device.release_stream_buffer(move stream)
         let commands = device.commands()?

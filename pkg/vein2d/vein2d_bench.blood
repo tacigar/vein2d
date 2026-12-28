@@ -1,6 +1,6 @@
 namespace vein2d
 
-priv const SPRITE: Sprite = Sprite { texture: TextureId { index: 0 }, width: 8.0, height: 8.0 }
+priv const SPRITE: Sprite = Sprite { texture: TextureId { raw: 0 }, width: 8.0, height: 8.0 }
 
 /// 10000 sprites in 100 rotated groups, redrawn into a warm list.
 pub fn bench_scene_draw_10k(mut b: std.perf.Bencher) -> u64 {

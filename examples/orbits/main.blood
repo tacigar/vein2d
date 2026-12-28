@@ -68,7 +68,7 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl, std.sys.Stdio } fails { sdl3.Erro
     defer sdl3.quit()
     let window = vein2d.sdl.Window.open("vein2d: orbits", 900, 700, .Linear)?
     defer vein2d.sdl.Window.close(move window)
-    let System { scene, orbits, fading } = build(window.add_texture(DISC, DISC, disc())?)
+    let System { scene, orbits, fading } = build(window.add_texture(DISC, DISC, disc())?.id)
     let list = vein2d.DrawList.new()
 
     let start = sdl3.ticks_ns()

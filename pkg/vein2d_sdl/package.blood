@@ -5,5 +5,6 @@ Package {
     deps: [
         Dep { name: "sdl3", allow_ffi: true },
         Dep { name: "vein2d" },
+        Dep { name: "image", source: .Blood },
     ]
 }

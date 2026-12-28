@@ -2,16 +2,16 @@ namespace vein2d
 
 priv fn close(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
 
-/// A 2 by 2 sprite whose texture index tells it apart in a draw list.
-priv fn mark(index: u32) -> Option<Sprite> {
-    .Some(Sprite { texture: TextureId { index }, width: 2.0, height: 2.0 })
+/// A 2 by 2 sprite whose texture id tells it apart in a draw list.
+priv fn mark(raw: u64) -> Option<Sprite> {
+    .Some(Sprite { texture: TextureId { raw }, width: 2.0, height: 2.0 })
 }
 
-/// The texture index of each batch. Neighbouring marks differ in these tests, so each has its own.
-priv fn order(s: Scene) -> Vec<u32> {
+/// The texture id of each batch. Neighbouring marks differ in these tests, so each has its own.
+priv fn order(s: Scene) -> Vec<u64> {
     let list = DrawList.new()
     s.draw(mut list)
-    [b.texture.index for b in list.batches()]
+    [b.texture.raw for b in list.batches()]
 }
 
 test "children follow their parent's position, rotation and scale" {
@@ -124,7 +124,7 @@ test "hit finds the frontmost sprite, the same one that draws on top" {
 
 test "hit follows rotation and scale" {
     let s = Scene.new()
-    let long = Sprite { texture: TextureId { index: 0 }, width: 20.0, height: 2.0 }
+    let long = Sprite { texture: TextureId { raw: 0 }, width: 20.0, height: 2.0 }
     let group = s.add(s.root(), Node { x: 50.0, y: 50.0, rotation: std.f32.HALF_PI, scale_x: 2.0 })
     let bar = s.add(group, Node { sprite: .Some(long) })
     // Turned upright and stretched to 40 long.

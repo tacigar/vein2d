@@ -41,7 +41,7 @@ pub linear struct Renderer {
     priv pipeline: sdl3.Pipeline
     priv sampler: sdl3.Sampler
     priv stream: sdl3.StreamBuffer
-    priv textures: Vec<sdl3.Texture>
+    priv textures: std.SlotMap<sdl3.Texture>
 }
 
 priv fn create_pipeline(device: sdl3.Device, color_format: u32) -> sdl3.Pipeline needs { sdl3.Sdl } fails { sdl3.Error } {
@@ -67,12 +67,13 @@ pub fn Renderer.new(move device: sdl3.Device, color_format: u32, filter: sdl3.Fi
     let sampler = device.create_sampler(filter)?
     errdefer device.release_sampler(move sampler)
     let stream = device.create_stream_buffer(INITIAL_SPRITES * vein2d.INSTANCE_FLOATS)?
-    Renderer { device, pipeline, sampler, stream, textures: Vec.new_linear() }
+    Renderer { device, pipeline, sampler, stream, textures: std.SlotMap.new() }
 }
 
 pub fn Renderer.close(move r: Renderer) needs { sdl3.Sdl } {
     let Renderer { device, pipeline, sampler, stream, textures } = move r
-    textures.drain_with { move t => device.release_texture(move t) }
+    let owned = std.SlotMap.into_values(move textures)
+    owned.drain_with { move t => device.release_texture(move t) }
     device.release_stream_buffer(move stream)
     device.release_sampler(move sampler)
     device.release_pipeline(move pipeline)
@@ -81,12 +82,38 @@ pub fn Renderer.close(move r: Renderer) needs { sdl3.Sdl } {
 
 pub fn Renderer.device(r: Renderer) -> view sdl3.Device { r.device }
 
-/// Adds a texture of straight-alpha RGBA bytes, top row first. It lives as long as the renderer.
-pub fn Renderer.add_texture(mut r: Renderer, width: u32, height: u32, rgba: [u8]) -> vein2d.TextureId needs { sdl3.Sdl } fails { sdl3.Error } {
+/// Adds a texture of straight-alpha RGBA bytes, top row first. It lives until `release_texture` or
+/// the renderer closes.
+pub fn Renderer.add_texture(mut r: Renderer, width: u32, height: u32, rgba: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
     let texture = r.device.create_texture(width, height, premultiply(rgba))?
-    let index = r.textures.len_linear().to_u32()
-    r.textures.push_linear(move texture)
-    vein2d.TextureId { index }
+    let raw = r.textures.insert(move texture).raw()
+    vein2d.Texture { id: vein2d.TextureId { raw }, width: width.to_f32(), height: height.to_f32() }
+}
+
+/// Adds a texture from the bytes of an image file: PNG, JPEG, WebP, GIF (its first frame), BMP, QOI
+/// and others that the `image` package reads.
+pub fn Renderer.add_image(mut r: Renderer, file: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error, image.Error } {
+    let decoded = image.decode(file, image.Caps.default())?
+    r.add_texture(decoded.w, decoded.h, decoded.pixels)?
+}
+
+/// Frees the texture. Does nothing if it is already gone. Drawing a sprite that still uses it fails.
+pub fn Renderer.release_texture(mut r: Renderer, id: vein2d.TextureId) needs { sdl3.Sdl } {
+    let .Some(key) = std.SlotMap.Key.from_raw<sdl3.Texture>(id.raw) else { return }
+    let removed = r.textures.remove(key)
+    match move removed {
+        .Some(texture) => r.device.release_texture(move texture)
+        .None => {}
+    }
+}
+
+/// Where `id`'s texture sits in `textures.values_view()`.
+@inline
+priv fn Renderer.texture_index(r: Renderer, id: vein2d.TextureId) -> Option<u64> {
+    match std.SlotMap.Key.from_raw<sdl3.Texture>(id.raw) {
+        .Some(key) => r.textures.index_of(key)
+        .None => .None
+    }
 }
 
 /// Without this, filtering would mix the hidden color of transparent pixels into sprite edges.
@@ -100,8 +127,13 @@ priv fn premultiply(rgba: [u8]) -> Vec<u8> {
 }
 
 /// Records drawing `list` over a cleared `target`. `width` and `height` are the size of the target
-/// in the list's coordinates. Traps if a sprite's texture isn't from this renderer.
+/// in the list's coordinates. Fails before drawing anything if a sprite's texture was released.
 pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Target, width: f32, height: f32, clear: vein2d.Color, list: vein2d.DrawList) needs { sdl3.Sdl } fails { sdl3.Error } {
+    for batch in list.batches() {
+        if r.texture_index(batch.texture) is .None {
+            fail sdl3.Error { message: "a sprite uses a texture that this renderer doesn't have" }
+        }
+    }
     let data = list.instances()
     if data.len() > r.stream.capacity() {
         let bigger = r.device.create_stream_buffer(std.num.max(data.len(), r.stream.capacity() * 2))?
@@ -115,9 +147,9 @@ pub fn Renderer.draw(mut r: Renderer, commands: sdl3.Commands, target: sdl3.Targ
     let pass = commands.begin_pass(target, background)?
     pass.bind_pipeline(r.pipeline)
     pass.bind_stream_buffer(r.stream)
-    let textures = r.textures.view_linear()
+    let textures = r.textures.values_view()
     for batch in list.batches() {
-        pass.bind_texture(textures[batch.texture.index.to_u64()], r.sampler)
+        pass.bind_texture(textures[r.texture_index(batch.texture) ?? 0], r.sampler)
         pass.draw_instances(6, batch.first, batch.count)
     }
     sdl3.RenderPass.end(move pass)
@@ -153,9 +185,16 @@ pub fn Window.close(move w: Window) needs { sdl3.Sdl } {
     sdl3.Window.close(move window)
 }
 
-pub fn Window.add_texture(mut w: Window, width: u32, height: u32, rgba: [u8]) -> vein2d.TextureId needs { sdl3.Sdl } fails { sdl3.Error } {
+pub fn Window.add_texture(mut w: Window, width: u32, height: u32, rgba: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
     w.renderer.add_texture(width, height, rgba)?
 }
+
+/// Adds a texture from the bytes of an image file, as `Renderer.add_image`.
+pub fn Window.add_image(mut w: Window, file: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error, image.Error } {
+    w.renderer.add_image(file)?
+}
+
+pub fn Window.release_texture(mut w: Window, id: vein2d.TextureId) needs { sdl3.Sdl } { w.renderer.release_texture(id) }
 
 /// Width and height in points, the coordinates that `draw` uses.
 pub fn Window.size(w: Window) -> (f32, f32) needs { sdl3.Sdl } fails { sdl3.Error } {

@@ -14,7 +14,20 @@ pub struct Rect { x: f32, y: f32, w: f32, h: f32 }
 
 /// Names a texture that a backend owns. Only meaningful to the backend that made it.
 @derive(Copy, Eq, Show)
-pub struct TextureId { index: u32 }
+pub struct TextureId { raw: u64 }
+
+/// A texture and its size in pixels, as a backend returns it.
+@derive(Copy, Eq, Show)
+pub struct Texture { id: TextureId, width: f32, height: f32 }
+
+/// The whole texture, one point per pixel.
+pub fn Texture.sprite(t: Texture) -> Sprite { Sprite { texture: t.id, width: t.width, height: t.height } }
+
+/// The rectangle of the texture given in pixels, such as one frame of a sprite sheet.
+pub fn Texture.part(t: Texture, pixels: Rect) -> Sprite {
+    let uv = Rect { x: pixels.x / t.width, y: pixels.y / t.height, w: pixels.w / t.width, h: pixels.h / t.height }
+    Sprite { texture: t.id, width: pixels.w, height: pixels.h, uv }
+}
 
 /// A 2D affine transform. It maps `(px, py)` to `(a*px + c*py + x, b*px + d*py + y)`.
 @derive(Copy, Eq, Show)

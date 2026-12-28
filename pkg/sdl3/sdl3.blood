@@ -319,10 +319,16 @@ pub fn Device.release_stream_buffer(d: Device, move b: StreamBuffer) needs { Sdl
     Sdl.raw_release_buffer(d, buffer)
 }
 
+/// The largest texture width and height. Metal ends the program on anything larger.
+pub const MAX_TEXTURE_SIZE: u32 = 16384
+
 /// A texture to sample from, holding RGBA bytes with the top row first.
 pub fn Device.create_texture(d: Device, width: u32, height: u32, rgba: [u8]) -> Texture needs { Sdl } fails { Error } {
+    if width > MAX_TEXTURE_SIZE || height > MAX_TEXTURE_SIZE {
+        fail Error { message: "texture is larger than ${MAX_TEXTURE_SIZE} pixels on a side" }
+    }
     let bytes = width.to_u64() * height.to_u64()
-    if bytes == 0 || bytes > (std.u32.MAX / 4).to_u64() || rgba.len() != bytes * 4 {
+    if bytes == 0 || rgba.len() != bytes * 4 {
         fail Error { message: "texture needs 4 bytes for each of its pixels" }
     }
     created(Sdl.raw_create_texture(d, width, height, rgba))?

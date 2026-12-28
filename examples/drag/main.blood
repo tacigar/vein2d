@@ -21,7 +21,7 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl } fails { sdl3.Error } {
     defer sdl3.quit()
     let window = vein2d.sdl.Window.open("vein2d: drag", 900, 700, .Linear)?
     defer vein2d.sdl.Window.close(move window)
-    let board = Board.new(window.add_texture(1, 1, [255, 255, 255, 255])?)
+    let board = Board.new(window.add_texture(1, 1, [255, 255, 255, 255])?.id)
     let list = vein2d.DrawList.new()
     let frames: u64 = 0
     while frames < max_frames && handle_events(mut board) {

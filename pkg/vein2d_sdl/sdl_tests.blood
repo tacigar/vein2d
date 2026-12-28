@@ -32,10 +32,10 @@ test "sprites land where the list puts them, the right way up" {
         // Top row red, green; bottom row blue, white.
         let t = r.add_texture(2, 2, [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255])?
         let list = vein2d.DrawList.new()
-        list.push(vein2d.Sprite { texture: t, width: 8.0, height: 8.0 }, vein2d.Transform.at(8.0, 8.0))
+        list.push(vein2d.Sprite { texture: t.id, width: 8.0, height: 8.0 }, vein2d.Transform.at(8.0, 8.0))
         // The bottom-left quarter of the texture alone, turned a quarter and stretched.
         list.push(
-            vein2d.Sprite { texture: t, width: 4.0, height: 2.0, uv: vein2d.Rect { x: 0.0, y: 0.5, w: 0.5, h: 0.5 } },
+            vein2d.Sprite { texture: t.id, width: 4.0, height: 2.0, uv: vein2d.Rect { x: 0.0, y: 0.5, w: 0.5, h: 0.5 } },
             vein2d.Transform.from_parts(24.0, 24.0, std.f32.HALF_PI, 2.0, 1.0),
         )
         let p = render(mut r, list)?
@@ -60,9 +60,9 @@ test "later sprites blend over earlier ones across batches" {
         let blue = r.add_texture(1, 1, [0, 0, 255, 128])?
         let list = vein2d.DrawList.new()
         let whole = vein2d.Transform.at(16.0, 16.0)
-        list.push(vein2d.Sprite { texture: red, width: 32.0, height: 32.0 }, whole)
-        list.push(vein2d.Sprite { texture: blue, width: 32.0, height: 32.0 }, whole)
-        list.push(vein2d.Sprite { texture: red, width: 8.0, height: 8.0, tint: vein2d.Color { a: 0.0 } }, whole)
+        list.push(vein2d.Sprite { texture: red.id, width: 32.0, height: 32.0 }, whole)
+        list.push(vein2d.Sprite { texture: blue.id, width: 32.0, height: 32.0 }, whole)
+        list.push(vein2d.Sprite { texture: red.id, width: 8.0, height: 8.0, tint: vein2d.Color { a: 0.0 } }, whole)
         assert list.batches().len() == 3
         let (red_part, green_part, blue_part) = pixel(render(mut r, list)?, 16, 16)
         assert red_part >= 126 && red_part <= 128 && green_part == 0
@@ -80,11 +80,66 @@ test "a list larger than the buffer grows it, and an empty list still clears" {
         let t = r.add_texture(1, 1, [0, 255, 0, 255])?
         let list = vein2d.DrawList.new()
         for _ in 0..INITIAL_SPRITES * 3 {
-            list.push(vein2d.Sprite { texture: t, width: 1.0, height: 1.0 }, vein2d.Transform.at(-50.0, -50.0))
+            list.push(vein2d.Sprite { texture: t.id, width: 1.0, height: 1.0 }, vein2d.Transform.at(-50.0, -50.0))
         }
-        list.push(vein2d.Sprite { texture: t, width: 8.0, height: 8.0 }, vein2d.Transform.at(16.0, 16.0))
+        list.push(vein2d.Sprite { texture: t.id, width: 8.0, height: 8.0 }, vein2d.Transform.at(16.0, 16.0))
         assert pixel(render(mut r, list)?, 16, 16) == (0, 255, 0)
         list.clear()
         assert pixel(render(mut r, list)?, 16, 16) == (0, 0, 0)
+    }
+}
+
+/// A 2 by 1 RGBA PNG, not written by the package that decodes it: opaque orange, then
+/// half-transparent green.
+priv const PNG: [u8; 72] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2,
+    0, 0, 0, 1, 8, 6, 0, 0, 0, 244, 34, 127, 138, 0, 0, 0, 15, 73, 68, 65,
+    84, 120, 218, 99, 248, 223, 192, 240, 31, 8, 27, 0, 19, 249, 3, 254, 116, 214, 129, 21,
+    0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+]
+
+@target(os: "macos")
+test "an image file becomes a texture of its own size" {
+    provide { sdl3.Sdl } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = offscreen()?
+        defer Renderer.close(move r)
+        let t = r.add_image(PNG)?
+        assert t.width == 2.0 && t.height == 1.0
+        let list = vein2d.DrawList.new()
+        list.push(t.sprite(), vein2d.Transform.from_parts(16.0, 16.0, 0.0, 8.0, 8.0))
+        let p = render(mut r, list)?
+        assert pixel(p, 12, 16) == (255, 128, 0)
+        let (red, green, blue) = pixel(p, 20, 16)
+        assert red == 0 && blue == 0 && green >= 127 && green <= 129
+        let broken: Option<vein2d.Texture> = try r.add_image([1, 2, 3])
+        assert broken is .None
+    }
+}
+
+@target(os: "macos")
+test "a released texture can't be drawn, even after another takes its place" {
+    provide { sdl3.Sdl } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = offscreen()?
+        defer Renderer.close(move r)
+        let old = r.add_texture(1, 1, [255, 0, 0, 255])?
+        let kept = r.add_texture(1, 1, [0, 0, 255, 255])?
+        r.release_texture(old.id)
+        r.release_texture(old.id)
+        let new = r.add_texture(1, 1, [0, 255, 0, 255])?
+        let place = vein2d.Transform.from_parts(16.0, 16.0, 0.0, 32.0, 32.0)
+
+        let list = vein2d.DrawList.new()
+        list.push(old.sprite(), place)
+        assert (try render(mut r, list)) is .Err(_)
+        list.clear()
+        list.push(new.sprite(), place)
+        assert pixel(render(mut r, list)?, 16, 16) == (0, 255, 0)
+        list.clear()
+        list.push(kept.sprite(), place)
+        assert pixel(render(mut r, list)?, 16, 16) == (0, 0, 255)
     }
 }

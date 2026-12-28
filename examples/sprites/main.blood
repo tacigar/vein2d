@@ -34,7 +34,7 @@ priv fn between(mut rng: std.rand.Rng, low: f32, high: f32) -> f32 {
 }
 
 /// The first half uses the first texture and the rest the second, which makes two batches.
-priv fn make_bodies(count: u64, textures: [vein2d.TextureId]) -> Vec<Body> {
+priv fn make_bodies(count: u64, textures: [vein2d.Texture]) -> Vec<Body> {
     let rng = std.rand.seeded(7)
     let bodies: Vec<Body> = Vec.with_capacity(count)
     for i in 0..count {
@@ -52,7 +52,7 @@ priv fn make_bodies(count: u64, textures: [vein2d.TextureId]) -> Vec<Body> {
             dy: between(mut rng, -120.0, 120.0)
             angle: 0.0
             spin: between(mut rng, -3.0, 3.0)
-            sprite: vein2d.Sprite { texture: textures[i * 2 / count], width: size, height: size * 0.8, tint }
+            sprite: vein2d.Sprite { texture: textures[i * 2 / count].id, width: size, height: size * 0.8, tint }
         })
     }
     bodies

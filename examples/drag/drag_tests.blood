@@ -1,6 +1,6 @@
 namespace drag
 
-priv fn board() -> Board { Board.new(vein2d.TextureId { index: 0 }) }
+priv fn board() -> Board { Board.new(vein2d.TextureId { raw: 0 }) }
 
 /// Where a card's center is on screen.
 priv fn center(b: Board, card: vein2d.NodeId) -> (f32, f32) {

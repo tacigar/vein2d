@@ -2,8 +2,8 @@ namespace vein2d
 
 priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.0001 }
 
-priv const A: TextureId = TextureId { index: 0 }
-priv const B: TextureId = TextureId { index: 1 }
+priv const A: TextureId = TextureId { raw: 0 }
+priv const B: TextureId = TextureId { raw: 1 }
 
 priv fn sprite(texture: TextureId) -> Sprite { Sprite { texture, width: 10.0, height: 20.0 } }
 
@@ -65,4 +65,15 @@ test "unapply undoes apply, and refuses a flat transform" {
     let .Some((px, py)) = t.unapply(x, y) else { fail std.NotFound {} }
     assert near(px, 3.0) && near(py, 4.0)
     assert Transform.from_parts(0.0, 0.0, 0.0, 0.0, 1.0).unapply(1.0, 1.0) is .None
+}
+
+test "part cuts a frame out of a sheet by pixels" {
+    let sheet = Texture { id: B, width: 64.0, height: 32.0 }
+    assert sheet.part(Rect { x: 16.0, y: 8.0, w: 16.0, h: 24.0 }) == Sprite {
+        texture: B
+        width: 16.0
+        height: 24.0
+        uv: Rect { x: 0.25, y: 0.25, w: 0.25, h: 0.75 }
+    }
+    assert sheet.sprite() == sheet.part(Rect { x: 0.0, y: 0.0, w: 64.0, h: 32.0 })
 }
