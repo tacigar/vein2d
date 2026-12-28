@@ -72,13 +72,10 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl, std.sys.Stdio } fails { sdl3.Erro
     let list = vein2d.DrawList.new()
 
     let start = sdl3.ticks_ns()
-    let previous = start
     let seconds: f32 = 0.0
     let frames: u64 = 0
     while frames < max_frames && keep_running() {
-        let now = sdl3.ticks_ns()
-        let elapsed = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
-        previous = now
+        let elapsed = window.frame_time()
         seconds += elapsed
 
         let (width, height) = window.size()?
@@ -89,7 +86,7 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl, std.sys.Stdio } fails { sdl3.Erro
         for orbit in orbits { scene.update(orbit.node) { mut n => n.rotation += orbit.speed * elapsed } }
         scene.update(fading) { mut n => n.alpha = 0.55 + 0.45 * std.f32.sin(seconds * 2.0) }
 
-        list.clear()
+        list.begin(width, height)
         scene.draw(mut list)
         let _ = window.draw(vein2d.Color { r: 0.03, g: 0.03, b: 0.07 }, list)?
         frames += 1

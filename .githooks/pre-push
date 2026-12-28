@@ -24,6 +24,10 @@ while read -r _ commit _ _; do
     [ -d "$copy/.git" ] || git clone --quiet --shared --no-checkout "$root" "$copy"
     git -C "$copy" checkout --quiet --force --detach "$commit"
     git -C "$copy" clean --quiet -fd
+    if [ -x "$copy/tools/guide-example" ] && ! "$copy/tools/guide-example" --check; then
+        echo "pre-push: the guide and its example differ, so nothing was pushed" >&2
+        exit 1
+    fi
     for step in check lint test; do
         if ! (cd "$copy" && blood "$step" </dev/null) >"$log" 2>&1; then
             tail -n 40 "$log" >&2

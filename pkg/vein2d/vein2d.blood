@@ -283,6 +283,13 @@ pub fn DrawList.new() -> DrawList {
     }
 }
 
+/// Starts a frame for a window of this size: empties the list as `clear` does, and leaves out whatever
+/// is outside the window.
+pub fn DrawList.begin(mut l: DrawList, width: f32, height: f32) {
+    l.clear()
+    l.bounds = .Some(Rect { x: 0.0, y: 0.0, width, height })
+}
+
 /// Empties the list, ends its clips and layers, and keeps its memory, its bounds and the details of glyphs.
 pub fn DrawList.clear(mut l: DrawList) {
     if l.open.len() > 0 {
@@ -302,8 +309,8 @@ pub fn DrawList.clear(mut l: DrawList) {
     l.clip = 0
 }
 
-/// Leaves out whatever is pushed from now on and lies wholly outside `bounds`, usually the
-/// window: `Rect { x: 0.0, y: 0.0, width, height }`. `.None`, as at first, keeps everything.
+/// Leaves out whatever is pushed from now on and lies wholly outside `bounds`. `begin` sets them to the
+/// window. `.None`, as at first, keeps everything.
 pub fn DrawList.set_bounds(mut l: DrawList, bounds: Option<Rect>) { l.bounds = bounds }
 
 /// How much of a box can show.

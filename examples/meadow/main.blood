@@ -96,15 +96,11 @@ priv fn play(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } 
     camera.look_at(world.slime.x, world.slime.y)
 
     let list = vein2d.DrawList.new()
-    let previous = sdl3.ticks_ns()
     let frames: u64 = 0
     while frames < max_frames {
         let input = read_input(mut keys)
         if input.quit { break }
-        let now = sdl3.ticks_ns()
-        // After a pause, go on where it stopped instead of jumping ahead.
-        let seconds = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
-        previous = now
+        let seconds = window.frame_time()
 
         if input.mute {
             loudness = 1.0 - loudness
@@ -155,8 +151,7 @@ priv fn play(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } 
             n.y = height * 0.78
         }
 
-        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width, height }))
-        list.clear()
+        list.begin(width, height)
         scene.draw(mut list)
         let _ = window.draw(vein2d.Color { r: 0.1, g: 0.2, b: 0.15 }, list)?
         frames += 1

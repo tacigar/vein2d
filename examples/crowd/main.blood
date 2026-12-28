@@ -126,17 +126,13 @@ priv fn explore(max_frames: u64, zoom: u64) needs { sdl3.Sdl, coretext.CoreText 
 
     let mouse: (f32, f32) = (width / 2.0, height / 2.0)
     let list = vein2d.DrawList.new()
-    let previous = sdl3.ticks_ns()
     let frames: u64 = 0
     while frames < max_frames && handle_events(mut camera, mut mouse) {
-        let now = sdl3.ticks_ns()
         let (w, h) = window.size()?
         camera.resize(w, h)
-        camera.step((now - previous).to_f32() / 1000000000.0)
-        previous = now
+        camera.step(window.frame_time())
         scene.update(world) { mut n => camera.place(mut n) }
-        list.clear()
-        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width: w, height: h }))
+        list.begin(w, h)
         scene.draw(mut list)
         font.sharpen(mut window.renderer, mut list)?
         let _ = window.draw(vein2d.Color { r: 0.3, g: 0.32, b: 0.38 }, list)?

@@ -1,4 +1,4 @@
-/// The finished program of docs/guide.md.
+/// The finished program of docs/guide.md, made by tools/guide-example.
 Package {
     name: "first"
     entry: "first.main"

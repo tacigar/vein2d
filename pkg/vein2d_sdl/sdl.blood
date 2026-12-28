@@ -446,6 +446,8 @@ pub linear struct Window {
     priv vsync: bool
     /// When the last frame started, in `sdl3.ticks_ns` time.
     priv last_frame_ns: u64
+    /// When `frame_time` was last called, or 0.
+    priv last_time_ns: u64
 }
 
 /// Opens a resizable window of `width` by `height` points.
@@ -459,7 +461,7 @@ pub fn Window.open(title: str, width: i32, height: i32, filter: sdl3.Filter) -> 
     } }
     let format = device.window_format(window)
     let renderer = Renderer.new(move device, format, filter)?
-    Window { window, renderer, vsync: true, last_frame_ns: 0 }
+    Window { window, renderer, vsync: true, last_frame_ns: 0, last_time_ns: 0 }
 }
 
 pub fn Window.close(move w: Window) needs { sdl3.Sdl } {
@@ -488,6 +490,15 @@ pub fn Window.size(w: Window) -> (f32, f32) needs { sdl3.Sdl } fails { sdl3.Erro
 
 /// Pixels per point: 2 on most Retina displays. Changes when the window moves to another display.
 pub fn Window.pixel_density(w: Window) -> f32 needs { sdl3.Sdl } { w.window.pixel_density() }
+
+/// The seconds since the last call, for moving things: call it once per frame. 0 the first time, and at
+/// most a twentieth, so that after a pause everything goes on where it was instead of jumping ahead.
+pub fn Window.frame_time(mut w: Window) -> f32 needs { sdl3.Sdl } {
+    let now = sdl3.ticks_ns()
+    let passed = if w.last_time_ns == 0 { 0 } else { now - w.last_time_ns }
+    w.last_time_ns = now
+    std.num.min(passed.to_f32() / 1000000000.0, 0.05)
+}
 
 /// Whether `draw` waits for the display, as it does by default.
 pub fn Window.set_vsync(mut w: Window, on: bool) needs { sdl3.Sdl } fails { sdl3.Error } {

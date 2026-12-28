@@ -48,12 +48,9 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl } fails { sdl3.Error } {
     let waited: f32 = 0.0
     let pointed: Option<vein2d.NodeId> = .None
     let mouse: (f32, f32) = (-1.0, -1.0)
-    let previous = sdl3.ticks_ns()
     let frames: u64 = 0
     while frames < max_frames {
-        let now = sdl3.ticks_ns()
-        let seconds = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
-        previous = now
+        let seconds = window.frame_time()
         waited += seconds
         while sdl3.poll_event() is .Some(event) {
             match event {
@@ -92,8 +89,7 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl } fails { sdl3.Error } {
                 n.y = height / 2.0
             }
         }
-        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width, height }))
-        list.clear()
+        list.begin(width, height)
         scene.draw(mut list)
         let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.12 }, list)?
         frames += 1

@@ -71,7 +71,7 @@ priv fn run(sheet_file: [u8], max_frames: u64) needs { sdl3.Sdl } fails { sdl3.E
                 n.sprite = .Some(vein2d.Sprite { anchor_y: 1.0, ..sheet.part(cut) })
             }
         }
-        list.clear()
+        list.begin(width, height)
         scene.draw(mut list)
         let _ = window.draw(vein2d.Color { r: 0.16, g: 0.14, b: 0.24 }, list)?
         frames += 1

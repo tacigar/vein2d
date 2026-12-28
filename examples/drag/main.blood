@@ -25,7 +25,8 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl } fails { sdl3.Error } {
     let list = vein2d.DrawList.new()
     let frames: u64 = 0
     while frames < max_frames && handle_events(mut board) {
-        list.clear()
+        let (width, height) = window.size()?
+        list.begin(width, height)
         board.scene.draw(mut list)
         let _ = window.draw(vein2d.Color { r: 0.1, g: 0.12, b: 0.16 }, list)?
         frames += 1

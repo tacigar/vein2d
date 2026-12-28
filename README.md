@@ -58,11 +58,12 @@ account, so on another Mac the first start has to be allowed in the system setti
 ## Before a push
 
 `git config core.hooksPath .githooks`, once per clone, makes `git push` run `blood check`, `blood lint`
-and `blood test` on the pushed commit first, and stop if one fails.
+and `blood test` on the pushed commit first, checks that `examples/first` matches the guide
+(`tools/guide-example` writes it), and stops if anything fails.
 
 ## Drawing fast
 
-- Call `DrawList.set_bounds` with the window's size, so that whatever is outside isn't drawn.
+- Start each frame with `DrawList.begin` and the window's size, so that whatever is outside isn't drawn.
 - In a world much larger than the window, give groups an `extent`. Everything below a group out of
   sight is then skipped at once.
 - Shapes, text and up to 16 textures share one draw call. Beyond 16, sprites that are drawn one after
@@ -91,7 +92,7 @@ and `blood test` on the pushed commit first, and stop if one fails.
 - Clips are rectangles and rounded rectangles; a picture can't be a mask.
 - A group's alpha multiplies into each sprite, so overlapping sprites in a faded group show through
   each other. Set `Node.fade_as_one` to fade the group like one picture; it needs
-  `DrawList.set_bounds`.
+  `DrawList.begin`.
 - Shapes are rectangles, rounded rectangles, circles, lines and curves. There are no ellipses or
   polygons, curves can't be dashed, and gradients are straight, between two colors, and not for
   blurred shapes or curves. Shapes can be blurred, for shadows and glows; pictures and text can't.

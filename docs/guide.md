@@ -62,7 +62,6 @@ priv fn run() needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } fails { sdl3.Err
 
     let list = vein2d.DrawList.new()
     let mouse: (f32, f32) = (0.0, 0.0)
-    let previous = sdl3.ticks_ns()
     loop {
         while sdl3.poll_event() is .Some(event) {
             match event {
@@ -73,14 +72,11 @@ priv fn run() needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } fails { sdl3.Err
                 _ => {}
             }
         }
-        let now = sdl3.ticks_ns()
-        let seconds = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
-        previous = now
+        let seconds = window.frame_time()
+        let (width, height) = window.size()?
         // ③ 毎コマ
 
-        let (width, height) = window.size()?
-        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width, height }))
-        list.clear()
+        list.begin(width, height)
         scene.draw(mut list)
         // ④ 描く直前
         let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.12 }, list)?
@@ -211,8 +207,7 @@ pub fn main() -> u8 {
         // ③ 毎コマ
         if camera.is_held() { camera.drag(mouse.0 - last_mouse.0, mouse.1 - last_mouse.1) }
         last_mouse = mouse
-        let (screen_width, screen_height) = window.size()?
-        camera.resize(screen_width, screen_height)
+        camera.resize(width, height)
         camera.step(seconds)
         scene.update(world) { mut n => camera.place(mut n) }
 ```

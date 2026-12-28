@@ -197,3 +197,13 @@ test "a label lines up with the pixels unless it is turned, scaled or told not t
     l.push_label(label, 1.0, Transform.from_parts(10.3, 20.1, 0.0, 2.0, 2.0))
     assert std.f32.abs(l.instances()[4] - 7.3) < 0.001
 }
+
+test "begin empties the list and leaves out what is outside the window" {
+    let l = DrawList.new()
+    l.push_sprite(sprite(A), Transform.at(500.0, 500.0))
+    l.begin(100.0, 80.0)
+    assert l.len() == 0
+    l.push_sprite(sprite(A), Transform.at(500.0, 500.0))
+    l.push_sprite(sprite(A), Transform.at(50.0, 50.0))
+    assert l.len() == 1
+}

@@ -25,7 +25,7 @@ pub struct Node {
     alpha: f32 = 1.0
     /// Fades this node and those below it like one flat picture. While they are faded they are drawn
     /// into a picture first, which takes the GPU some extra time for their area; otherwise it costs
-    /// nothing. Needs `DrawList.set_bounds`; without it, sprites fade one by one.
+    /// nothing. Needs `DrawList.begin` or `set_bounds`; without bounds, sprites fade one by one.
     fade_as_one: bool = false
     visible: bool = true
     /// Whether `Scene.hit` can find this node or anything below it.

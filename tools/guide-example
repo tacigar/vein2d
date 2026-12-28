@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Puts the steps of docs/guide.md together into examples/first, as a reader would.
+
+    tools/guide-example           writes examples/first
+    tools/guide-example --check   fails if that would change anything
+    tools/guide-example --steps 3 writes it as it is after step 3, to try that out
+"""
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+guide = (root / "docs/guide.md").read_text()
+last = int(sys.argv[sys.argv.index("--steps") + 1]) if "--steps" in sys.argv else 99
+marks = "①②③④"
+
+package = re.search(r"^   ```blood\n(.*?)^   ```", guide, re.S | re.M).group(1)
+blocks = list(re.finditer(r"^```blood\n(.*?)^```", guide, re.S | re.M))
+steps = [(m.start(), int(m.group(1))) for m in re.finditer(r"^## (\d+)\.", guide, re.M)]
+program = blocks[0].group(1)
+added = {mark: "" for mark in marks}
+for block in blocks[1:]:
+    first, rest = block.group(1).split("\n", 1)
+    mark = re.search(f"// ([{marks}])", first)
+    # Code outside the steps has no mark.
+    if mark and max(n for at, n in steps if at < block.start()) <= last:
+        added[mark.group(1)] += rest
+for mark, code in added.items():
+    program, count = re.subn(rf"^ *// {mark}.*\n", lambda _: code, program, flags=re.M)
+    if count != 1:
+        sys.exit(f"guide-example: the first program has {count} places marked {mark}")
+
+note = "/// The finished program of docs/guide.md, made by tools/guide-example.\n"
+files = {
+    "main.blood": note + program.replace("namespace my", "namespace first"),
+    "package.blood": note + re.sub("^   ", "", package, flags=re.M).replace('"my', '"first'),
+}
+for name, text in files.items():
+    path = root / "examples/first" / name
+    if "--check" not in sys.argv:
+        path.write_text(text)
+    elif path.read_text() != text:
+        sys.exit(f"guide-example: {path.relative_to(root)} doesn't match docs/guide.md; run tools/guide-example")

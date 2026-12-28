@@ -29,18 +29,15 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.
         switch: font.label(mut window.renderer, "使う", .{})?
     })
     let list = vein2d.DrawList.new()
-    let previous = sdl3.ticks_ns()
     let frames: u64 = 0
     while frames < max_frames && handle_events(mut panel) {
-        let now = sdl3.ticks_ns()
-        let seconds = std.num.min((now - previous).to_f32() / 1000000000.0, 0.05)
-        previous = now
+        let seconds = window.frame_time()
         let (width, height) = window.size()?
         panel.step(seconds, width, height)
         let readout = font.label(mut window.renderer, "🩸 残量 ${panel.level * 10}%", .{})?
         panel.scene.update(panel.readout) { mut n => n.label = .Some(readout.clone()) }
 
-        list.clear()
+        list.begin(width, height)
         panel.scene.draw(mut list)
         let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.12 }, list)?
         frames += 1
