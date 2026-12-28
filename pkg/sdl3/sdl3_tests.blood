@@ -22,14 +22,14 @@ test "a triangle covers its own pixels and leaves the rest cleared" {
         let device = Device.open(true)?
         defer Device.close(move device)
 
-        let vs = device.create_shader(SHADER, c"vs", .Vertex)?
+        let vs = device.create_shader(SHADER, c"vs", .Vertex, .{})?
         defer device.release_shader(move vs)
-        let fs = device.create_shader(SHADER, c"fs", .Fragment)?
+        let fs = device.create_shader(SHADER, c"fs", .Fragment, .{})?
         defer device.release_shader(move fs)
         let pipeline = device.create_pipeline(vs, fs, RGBA8, 24, [
             VertexAttribute { location: 0, format: FLOAT2, offset: 0 },
             VertexAttribute { location: 1, format: FLOAT4, offset: 8 },
-        ])?
+        ], .{})?
         defer device.release_pipeline(move pipeline)
 
         // Covers the lower-left half of the target, in solid red.
@@ -66,12 +66,35 @@ test "a shader that doesn't compile fails with SDL's message" {
         defer quit()
         let device = Device.open(false)?
         defer Device.close(move device)
-        match try device.create_shader("not metal", c"vs", .Vertex) {
+        match try device.create_shader("not metal", c"vs", .Vertex, .{}) {
             .Ok(s) => {
                 device.release_shader(move s)
                 assert false
             }
             .Err(e) => assert !e.message.is_empty()
         }
+    }
+}
+
+@target(os: "macos")
+test "sizes that would overrun a buffer are refused" {
+    provide { Sdl } {
+        init()?
+        defer quit()
+        let device = Device.open(true)?
+        defer Device.close(move device)
+        match try device.create_texture(2, 2, [0, 0, 0, 0]) {
+            .Ok(t) => {
+                device.release_texture(move t)
+                assert false
+            }
+            .Err(_) => {}
+        }
+        let stream = device.create_stream_buffer(2)?
+        defer device.release_stream_buffer(move stream)
+        let commands = device.commands()?
+        defer Commands.submit(move commands)?
+        assert (try commands.stream(device, stream, [1.0, 2.0, 3.0])) is .Err(_)
+        commands.stream(device, stream, [1.0, 2.0])?
     }
 }

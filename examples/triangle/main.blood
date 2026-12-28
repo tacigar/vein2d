@@ -53,14 +53,14 @@ priv fn run(max_frames: u64) -> u64 needs { sdl3.Sdl } fails { sdl3.Error } {
     device.claim_window(window)?
     defer device.release_window(window)
 
-    let vs = device.create_shader(SHADER, c"vs", .Vertex)?
+    let vs = device.create_shader(SHADER, c"vs", .Vertex, .{})?
     defer device.release_shader(move vs)
-    let fs = device.create_shader(SHADER, c"fs", .Fragment)?
+    let fs = device.create_shader(SHADER, c"fs", .Fragment, .{})?
     defer device.release_shader(move fs)
     let pipeline = device.create_pipeline(vs, fs, device.window_format(window), VERTEX_BYTES, [
         sdl3.VertexAttribute { location: 0, format: sdl3.FLOAT2, offset: 0 },
         sdl3.VertexAttribute { location: 1, format: sdl3.FLOAT4, offset: 8 },
-    ])?
+    ], .{})?
     defer device.release_pipeline(move pipeline)
     let vertices = device.create_vertex_buffer(VERTICES)?
     defer device.release_buffer(move vertices)

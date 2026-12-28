@@ -47,7 +47,8 @@ SDL_GPUShader *bsdl_create_shader(SDL_GPUDevice *device, const uint8_t *code, si
 
 SDL_GPUGraphicsPipeline *bsdl_create_pipeline(SDL_GPUDevice *device, SDL_GPUShader *vertex,
                                               SDL_GPUShader *fragment, uint32_t color_format,
-                                              uint32_t vertex_stride,
+                                              uint32_t vertex_stride, bool per_instance,
+                                              bool blend,
                                               const bsdl_vertex_attribute *attributes,
                                               size_t attribute_count) {
     if (attribute_count > BSDL_MAX_ATTRIBUTES) {
@@ -62,9 +63,23 @@ SDL_GPUGraphicsPipeline *bsdl_create_pipeline(SDL_GPUDevice *device, SDL_GPUShad
     }
     SDL_GPUVertexBufferDescription buffer = {
         .pitch = vertex_stride,
-        .input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX,
+        .input_rate =
+            per_instance ? SDL_GPU_VERTEXINPUTRATE_INSTANCE : SDL_GPU_VERTEXINPUTRATE_VERTEX,
     };
-    SDL_GPUColorTargetDescription target = {.format = (SDL_GPUTextureFormat)color_format};
+    /* "Over" blending for colors that are already multiplied by their alpha. */
+    SDL_GPUColorTargetDescription target = {
+        .format = (SDL_GPUTextureFormat)color_format,
+        .blend_state =
+            {
+                .enable_blend = blend,
+                .src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+                .dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+                .color_blend_op = SDL_GPU_BLENDOP_ADD,
+                .src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+                .dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+                .alpha_blend_op = SDL_GPU_BLENDOP_ADD,
+            },
+    };
     SDL_GPUGraphicsPipelineCreateInfo info = {
         .vertex_shader = vertex,
         .fragment_shader = fragment,
@@ -131,6 +146,90 @@ bool bsdl_upload_floats(SDL_GPUDevice *device, SDL_GPUBuffer *buffer, const floa
     return ok;
 }
 
+/* Creates a texture holding `size` bytes of RGBA pixels. The caller checks `size`. */
+SDL_GPUTexture *bsdl_create_texture(SDL_GPUDevice *device, uint32_t width, uint32_t height,
+                                    const uint8_t *pixels, size_t size) {
+    SDL_GPUTextureCreateInfo info = {
+        .type = SDL_GPU_TEXTURETYPE_2D,
+        .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+        .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER,
+        .width = width,
+        .height = height,
+        .layer_count_or_depth = 1,
+        .num_levels = 1,
+    };
+    SDL_GPUTexture *texture = SDL_CreateGPUTexture(device, &info);
+    if (!texture) return NULL;
+    SDL_GPUTransferBufferCreateInfo transfer_info = {
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = (uint32_t)size,
+    };
+    bool ok = false;
+    SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer(device, &transfer_info);
+    void *mapped = transfer ? SDL_MapGPUTransferBuffer(device, transfer, false) : NULL;
+    if (mapped) {
+        memcpy(mapped, pixels, size);
+        SDL_UnmapGPUTransferBuffer(device, transfer);
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device);
+        if (cmd) {
+            SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+            SDL_GPUTextureTransferInfo src = {.transfer_buffer = transfer};
+            SDL_GPUTextureRegion dst = {.texture = texture, .w = width, .h = height, .d = 1};
+            SDL_UploadToGPUTexture(pass, &src, &dst, false);
+            SDL_EndGPUCopyPass(pass);
+            ok = SDL_SubmitGPUCommandBuffer(cmd);
+        }
+    }
+    if (transfer) SDL_ReleaseGPUTransferBuffer(device, transfer);
+    if (!ok) {
+        SDL_ReleaseGPUTexture(device, texture);
+        return NULL;
+    }
+    return texture;
+}
+
+SDL_GPUSampler *bsdl_create_sampler(SDL_GPUDevice *device, bool linear) {
+    SDL_GPUFilter filter = linear ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+    SDL_GPUSamplerCreateInfo info = {
+        .min_filter = filter,
+        .mag_filter = filter,
+        .address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE,
+        .address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE,
+        .address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE,
+    };
+    return SDL_CreateGPUSampler(device, &info);
+}
+
+SDL_GPUTransferBuffer *bsdl_create_upload_buffer(SDL_GPUDevice *device, uint32_t size) {
+    SDL_GPUTransferBufferCreateInfo info = {
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = size,
+    };
+    return SDL_CreateGPUTransferBuffer(device, &info);
+}
+
+/* Records a copy of `data` into `buffer`. Both buffers cycle, so frames that the GPU is still
+ * drawing keep their old contents. The caller checks that `count` floats fit. */
+bool bsdl_stream_floats(SDL_GPUCommandBuffer *cmd, SDL_GPUDevice *device, uint64_t transfer,
+                        uint64_t buffer, const float *data, size_t count) {
+    SDL_GPUTransferBuffer *staging = (SDL_GPUTransferBuffer *)(uintptr_t)transfer;
+    uint32_t size = (uint32_t)(count * sizeof(float));
+    void *mapped = SDL_MapGPUTransferBuffer(device, staging, true);
+    if (!mapped) return false;
+    memcpy(mapped, data, size);
+    SDL_UnmapGPUTransferBuffer(device, staging);
+    SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTransferBufferLocation src = {.transfer_buffer = staging};
+    SDL_GPUBufferRegion dst = {.buffer = (SDL_GPUBuffer *)(uintptr_t)buffer, .size = size};
+    SDL_UploadToGPUBuffer(pass, &src, &dst, true);
+    SDL_EndGPUCopyPass(pass);
+    return true;
+}
+
+void bsdl_push_vertex_uniforms(SDL_GPUCommandBuffer *cmd, const float *data, size_t count) {
+    SDL_PushGPUVertexUniformData(cmd, 0, data, (uint32_t)(count * sizeof(float)));
+}
+
 /* Waits for the GPU, then copies a 4-byte-per-pixel texture into `out`. */
 bool bsdl_read_pixels(SDL_GPUDevice *device, SDL_GPUTexture *texture, uint32_t width,
                       uint32_t height, uint8_t *out, size_t out_size) {
@@ -186,7 +285,12 @@ SDL_GPURenderPass *bsdl_begin_render_pass(SDL_GPUCommandBuffer *cmd, uint64_t te
     return SDL_BeginGPURenderPass(cmd, &target, 1, NULL);
 }
 
-void bsdl_bind_vertex_buffer(SDL_GPURenderPass *pass, SDL_GPUBuffer *buffer) {
-    SDL_GPUBufferBinding binding = {.buffer = buffer};
+void bsdl_bind_vertex_buffer(SDL_GPURenderPass *pass, uint64_t buffer) {
+    SDL_GPUBufferBinding binding = {.buffer = (SDL_GPUBuffer *)(uintptr_t)buffer};
     SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+}
+
+void bsdl_bind_texture(SDL_GPURenderPass *pass, SDL_GPUTexture *texture, SDL_GPUSampler *sampler) {
+    SDL_GPUTextureSamplerBinding binding = {.texture = texture, .sampler = sampler};
+    SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 }
