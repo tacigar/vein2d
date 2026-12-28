@@ -29,7 +29,7 @@ test "sprites land where the list puts them, the right way up" {
         list.push(vein2d.Sprite { texture: t.id, width: 8.0, height: 8.0 }, vein2d.Transform.at(8.0, 8.0))
         // The bottom-left quarter of the texture alone, turned a quarter and stretched.
         list.push(
-            vein2d.Sprite { texture: t.id, width: 4.0, height: 2.0, uv: vein2d.Rect { x: 0.0, y: 0.5, w: 0.5, h: 0.5 } },
+            vein2d.Sprite { texture: t.id, width: 4.0, height: 2.0, uv: vein2d.Rect { x: 0.0, y: 0.5, width: 0.5, height: 0.5 } },
             vein2d.Transform.from_parts(24.0, 24.0, std.f32.HALF_PI, 2.0, 1.0),
         )
         let p = render(mut r, list)?
@@ -273,7 +273,7 @@ test "clips cut sprites and shapes, also when turned, nested or rounded" {
         let list = vein2d.DrawList.new()
         let cover = vein2d.Sprite { texture: white.id, width: 64.0, height: 64.0 }
         let middle = vein2d.Transform.at(16.0, 16.0)
-        let outer = vein2d.Clip { rect: vein2d.Rect { x: 4.0, y: 6.0, w: 20.0, h: 20.0 } }
+        let outer = vein2d.Clip { rect: vein2d.Rect { x: 4.0, y: 6.0, width: 20.0, height: 20.0 } }
         assert list.push_clip(outer, vein2d.Transform {})
         list.push(cover, middle)
         let p = render(mut r, list)?
@@ -283,7 +283,7 @@ test "clips cut sprites and shapes, also when turned, nested or rounded" {
         // The two overlap in x from 12 to 24.
         list.clear()
         assert list.push_clip(outer, vein2d.Transform {})
-        assert list.push_clip(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, w: 20.0, h: 32.0 } }, vein2d.Transform.at(12.0, 0.0))
+        assert list.push_clip(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, width: 20.0, height: 32.0 } }, vein2d.Transform.at(12.0, 0.0))
         list.push_shape(vein2d.Shape { width: 64.0, height: 64.0 }, middle)
         let nested = render(mut r, list)?
         assert pixel(nested, 12, 10) == (255, 255, 255) && pixel(nested, 23, 10) == (255, 255, 255)
@@ -291,7 +291,7 @@ test "clips cut sprites and shapes, also when turned, nested or rounded" {
 
         // A diamond, then a circle.
         list.clear()
-        let centered = vein2d.Rect { x: -8.0, y: -8.0, w: 16.0, h: 16.0 }
+        let centered = vein2d.Rect { x: -8.0, y: -8.0, width: 16.0, height: 16.0 }
         assert list.push_clip(.{ rect: centered }, vein2d.Transform.from_parts(16.0, 16.0, std.f32.PI / 4.0, 1.0, 1.0))
         list.push(cover, middle)
         let diamond = render(mut r, list)?
@@ -321,7 +321,7 @@ test "a layer fades like one picture, alone or in another layer, and clips cut i
         defer Renderer.close(move r)
         let white = r.add_texture(1, 1, [255, 255, 255, 255])?
         let list = vein2d.DrawList.new()
-        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: 32.0, h: 32.0 }))
+        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width: 32.0, height: 32.0 }))
         let red = vein2d.Sprite { texture: white.id, width: 16.0, height: 16.0, tint: vein2d.Color { r: 1.0, g: 0.0, b: 0.0 } }
         let blue = vein2d.Sprite { texture: white.id, width: 16.0, height: 16.0, tint: vein2d.Color { r: 0.0, g: 0.0, b: 1.0 } }
 
@@ -340,11 +340,11 @@ test "a layer fades like one picture, alone or in another layer, and clips cut i
         assert list.push_layer()
         list.push(vein2d.Sprite { width: 4.0, height: 4.0, ..red }, vein2d.Transform.at(2.0, 2.0))
         list.pop_layer(0.5)
-        assert list.push_clip(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, w: 32.0, h: 20.0 } }, vein2d.Transform {})
+        assert list.push_clip(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, width: 32.0, height: 20.0 } }, vein2d.Transform {})
         assert list.push_layer()
         list.push(red, vein2d.Transform.at(12.0, 16.0))
         assert list.push_layer()
-        assert list.push_clip(vein2d.Clip { rect: vein2d.Rect { x: 16.0, y: 0.0, w: 8.0, h: 32.0 } }, vein2d.Transform {})
+        assert list.push_clip(vein2d.Clip { rect: vein2d.Rect { x: 16.0, y: 0.0, width: 8.0, height: 32.0 } }, vein2d.Transform {})
         list.push(blue, vein2d.Transform.at(20.0, 16.0))
         list.pop_clip()
         list.pop_layer(0.5)
@@ -367,7 +367,7 @@ test "a layer that is fully there looks as if it weren't one, also on a dense di
         let pictures: Vec<Vec<u8>> = []
         for layered in [false, true] {
             let list = vein2d.DrawList.new()
-            list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: 32.0, h: 32.0 }))
+            list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width: 32.0, height: 32.0 }))
             for i in 0..3u64 {
                 let t = vein2d.Transform.from_parts(7.3 + i.to_f32() * 9.0, 14.6, 0.4, 1.0, 1.0)
                 if layered { assert list.push_layer() }
@@ -429,7 +429,7 @@ test "a half clear curve is even all along, without gaps or overlaps between its
         defer Renderer.close(move r)
         for layered in [false, true] {
             let list = vein2d.DrawList.new()
-            list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: 32.0, h: 32.0 }))
+            list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width: 32.0, height: 32.0 }))
             let alpha: f32 = if layered { 1.0 } else { 0.5 }
             let curve = vein2d.Curve { start: (5.0, 5.0), bend1: (5.0, 27.0), bend2: (27.0, 27.0), end: (27.0, 5.0), thickness: 6.0, color: vein2d.Color { a: alpha } }
             if layered { assert list.push_layer() }

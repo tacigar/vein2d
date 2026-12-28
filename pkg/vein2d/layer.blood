@@ -91,7 +91,7 @@ priv fn Extent.rounded(e: Extent) -> Extent {
     Extent { left: std.f32.floor(e.left), top: std.f32.floor(e.top), right: std.f32.ceil(e.right), bottom: std.f32.ceil(e.bottom) }
 }
 
-priv fn Rect.edges(r: Rect) -> Extent { Extent { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h } }
+priv fn Rect.edges(r: Rect) -> Extent { Extent { left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height } }
 
 /// A layer that `pop_layer` hasn't ended yet, and what to go back to after it.
 priv struct OpenLayer {
@@ -135,7 +135,7 @@ pub fn DrawList.push_layer(mut l: DrawList) -> bool requires l.has_bounds() {
     l.first_active = l.active_clips.len()
     // Keeps the layer off its neighbours on the page, and leaves out what is outside.
     l.bounds = .None
-    let _ = l.push_clip(Clip { rect: Rect { x: area.left, y: area.top, w: area.right - area.left, h: area.bottom - area.top } }, Transform {})
+    let _ = l.push_clip(Clip { rect: Rect { x: area.left, y: area.top, width: area.right - area.left, height: area.bottom - area.top } }, Transform {})
     true
 }
 
@@ -244,7 +244,7 @@ priv fn DrawList.place(mut l: DrawList, e: Extent, first_float: u64, first_clip:
         }
         clip += CLIP_FLOATS
     }
-    let uv = Rect { x: x / l.pages[l.current].width, y: y / l.pages[l.current].height, w: width / l.pages[l.current].width, h: height / l.pages[l.current].height }
+    let uv = Rect { x: x / l.pages[l.current].width, y: y / l.pages[l.current].height, width: width / l.pages[l.current].width, height: height / l.pages[l.current].height }
     Sprite { texture: page_texture(l.current), width, height, anchor_x: 0.0, anchor_y: 0.0, uv }
 }
 

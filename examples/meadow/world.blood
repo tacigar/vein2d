@@ -78,7 +78,7 @@ pub fn World.new() -> World {
 pub fn World.tile(w: World, column: u64, row: u64) -> Tile { w.tiles[row * w.columns + column] }
 
 /// All of the map.
-pub fn World.area(w: World) -> vein2d.Rect { vein2d.Rect { x: 0.0, y: 0.0, w: w.columns.to_f32() * TILE, h: w.rows.to_f32() * TILE } }
+pub fn World.area(w: World) -> vein2d.Rect { vein2d.Rect { x: 0.0, y: 0.0, width: w.columns.to_f32() * TILE, height: w.rows.to_f32() * TILE } }
 
 pub fn World.left(w: World) -> u64 {
     let left: u64 = 0

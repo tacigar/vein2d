@@ -91,7 +91,7 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.
             if scene.contains(curves[i]) { scene.update(curves[i]) { mut n => n.curve = curve } }
         }
         let (width, height) = window.size()?
-        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: width, h: height }))
+        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width, height }))
         list.clear()
         scene.draw(mut list)
         let _ = window.draw(vein2d.Color { r: 0.09, g: 0.09, b: 0.12 }, list)?

@@ -215,7 +215,7 @@ priv fn hit_below(s: Scene, id: NodeId, parent: Transform, x: f32, y: f32) -> Op
     let t = entry.node.transform().within(parent)
     let local = t.unapply(x, y)
     if entry.node.extent is .Some(e) && local is .Some((ex, ey)) {
-        if ex < e.x || ex >= e.x + e.w || ey < e.y || ey >= e.y + e.h { return .None }
+        if ex < e.x || ex >= e.x + e.width || ey < e.y || ey >= e.y + e.height { return .None }
     }
     // The reverse of the drawing order: the last child is in front, and the sprite behind them all.
     let open = match entry.node.clip {
@@ -251,7 +251,7 @@ priv fn draw_below(s: Scene, id: NodeId, parent: Transform, parent_alpha: f32, m
     let alpha = parent_alpha * entry.node.alpha
     if !entry.node.visible || alpha <= 0.0 { return }
     let t = entry.node.transform().within(parent)
-    if entry.node.extent is .Some(e) && seen(mut list, e.x, e.y, e.w, e.h, t) is .None { return }
+    if entry.node.extent is .Some(e) && seen(mut list, e.x, e.y, e.width, e.height, t) is .None { return }
     if entry.node.fade_as_one && alpha < 1.0 && list.has_bounds() {
         if !list.push_layer() { return }
         draw_node(s, entry, t, 1.0, mut list)

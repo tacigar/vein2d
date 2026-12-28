@@ -64,7 +64,7 @@ priv fn run(sheet_file: [u8], max_frames: u64) needs { sdl3.Sdl } fails { sdl3.E
         for s in slimes {
             let turns = (seconds + s.delay) / HOP
             let (lift, frame) = pose(turns - std.f32.floor(turns))
-            let cut = vein2d.Rect { x: frame.to_f32() * frame_width, y: 0.0, w: frame_width, h: sheet.height }
+            let cut = vein2d.Rect { x: frame.to_f32() * frame_width, y: 0.0, width: frame_width, height: sheet.height }
             scene.update(s.node) { mut n =>
                 n.x = width / 2.0 + s.x
                 n.y = height * 0.75 - lift * 110.0

@@ -59,7 +59,7 @@ priv const GLINTS: f32 = 60.0
 /// A group for what belongs to one row. The whole row is skipped while it is off the screen, so
 /// nothing in it may reach further than its extent.
 priv fn add_row(mut scene: vein2d.Scene, parent: vein2d.NodeId, w: World, row: u64) -> vein2d.NodeId {
-    let extent = vein2d.Rect { x: -TILE, y: (row.to_f32() - 1.5) * TILE, w: w.area().w + TILE * 2.0, h: TILE * 3.0 }
+    let extent = vein2d.Rect { x: -TILE, y: (row.to_f32() - 1.5) * TILE, width: w.area().width + TILE * 2.0, height: TILE * 3.0 }
     scene.add(parent, vein2d.Node { extent: .Some(extent) })
 }
 
@@ -104,7 +104,7 @@ priv fn add_tree(mut scene: vein2d.Scene, group: vein2d.NodeId, column: u64, row
 pub fn View.new(mut scene: vein2d.Scene, w: World, sheet: vein2d.Texture) -> View {
     let world = scene.add(scene.root(), vein2d.Node {})
     let area = w.area()
-    let _ = scene.add(world, vein2d.Node { shape: .Some(vein2d.Shape { width: area.w, height: area.h, anchor_x: 0.0, anchor_y: 0.0, fill: GRASS }) })
+    let _ = scene.add(world, vein2d.Node { shape: .Some(vein2d.Shape { width: area.width, height: area.height, anchor_x: 0.0, anchor_y: 0.0, fill: GRASS }) })
     add_ground(mut scene, world, w, 0.0, GRASS_DARK) { column, row => (column + row) % 2 == 0 }
     add_ground(mut scene, world, w, 9.0, SAND) { column, row => w.tile(column, row) == .Water }
     add_ground(mut scene, world, w, 3.0, WATER) { column, row => w.tile(column, row) == .Water }
@@ -171,7 +171,7 @@ pub fn View.show_slime(mut v: View, mut scene: vein2d.Scene, w: World, walks: bo
         n.y = w.slime.y
     }
     let width = v.sheet.width / 4.0
-    let cut = vein2d.Rect { x: picture.to_f32() * width, y: 0.0, w: width, h: v.sheet.height }
+    let cut = vein2d.Rect { x: picture.to_f32() * width, y: 0.0, width, height: v.sheet.height }
     scene.update(v.body) { mut n =>
         n.y = 4.0 - height * HOP_HEIGHT
         n.sprite = .Some(vein2d.Sprite { anchor_y: 1.0, ..v.sheet.part(cut) })

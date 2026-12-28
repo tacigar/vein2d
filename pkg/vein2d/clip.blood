@@ -28,16 +28,16 @@ priv struct ActiveClip {
 
 /// Whether `(x, y)`, in the coordinates of the node that has the clip, is inside it.
 pub fn Clip.covers(c: Clip, x: f32, y: f32) -> bool {
-    let shape = Shape { width: c.rect.w, height: c.rect.h, radius: c.radius, anchor_x: 0.0, anchor_y: 0.0 }
+    let shape = Shape { width: c.rect.width, height: c.rect.height, radius: c.radius, anchor_x: 0.0, anchor_y: 0.0 }
     shape.covers(x - c.rect.x, y - c.rect.y)
 }
 
 /// Shows only what is inside `c`, placed by `t`, of everything pushed until `pop_clip`. Clips add up.
 /// Returns false, without starting the clip, if nothing could show; don't call `pop_clip` then.
 pub fn DrawList.push_clip(mut l: DrawList, c: Clip, t: Transform) -> bool {
-    if c.rect.w <= 0.0 || c.rect.h <= 0.0 || seen(mut l, c.rect.x, c.rect.y, c.rect.w, c.rect.h, t) is .None { return false }
-    let half_width = c.rect.w / 2.0
-    let half_height = c.rect.h / 2.0
+    if c.rect.width <= 0.0 || c.rect.height <= 0.0 || seen(mut l, c.rect.x, c.rect.y, c.rect.width, c.rect.height, t) is .None { return false }
+    let half_width = c.rect.width / 2.0
+    let half_height = c.rect.height / 2.0
     let middle = Transform.at(c.rect.x + half_width, c.rect.y + half_height).within(t)
     let .Some(inside) = middle.inverse() else { return false }
     let radius = std.num.clamp(c.radius, 0.0, std.num.min(half_width, half_height))

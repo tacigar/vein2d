@@ -4,7 +4,7 @@ priv const BOX: Shape = Shape { width: 10.0, height: 10.0 }
 
 priv fn bounded() -> DrawList {
     let l = DrawList.new()
-    l.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }))
+    l.set_bounds(.Some(Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }))
     l
 }
 
@@ -94,7 +94,7 @@ test "empty layers and layers out of sight leave nothing behind" {
     l.push_shape(BOX, Transform.at(-50.0, 50.0))
     l.pop_layer(0.5)
     assert l.len() == 0
-    assert l.push_clip(Clip { rect: Rect { x: 10.0, y: 10.0, w: 20.0, h: 20.0 } }, Transform {})
+    assert l.push_clip(Clip { rect: Rect { x: 10.0, y: 10.0, width: 20.0, height: 20.0 } }, Transform {})
     fade_box(mut l, 60.0, 60.0)
     assert l.len() == 0
     // The clip cuts the picture, not what is in it.

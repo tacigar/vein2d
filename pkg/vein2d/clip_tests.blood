@@ -1,6 +1,6 @@
 namespace vein2d
 
-priv fn square(x: f32, y: f32, size: f32) -> Clip { Clip { rect: Rect { x, y, w: size, h: size } } }
+priv fn square(x: f32, y: f32, size: f32) -> Clip { Clip { rect: Rect { x, y, width: size, height: size } } }
 
 priv const DOT: Shape = Shape { width: 4.0, height: 4.0 }
 
@@ -57,7 +57,7 @@ test "nested clips add up, and an instance names the innermost one that cuts it"
 
 test "a clip that can't show anything isn't started" {
     let l = DrawList.new()
-    l.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }))
+    l.set_bounds(.Some(Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }))
     assert !l.push_clip(square(200.0, 0.0, 50.0), Transform {})
     assert !l.push_clip(square(0.0, 0.0, 0.0), Transform {})
     assert !l.push_clip(square(0.0, 0.0, 50.0), Transform.from_parts(0.0, 0.0, 0.0, 0.0, 1.0))

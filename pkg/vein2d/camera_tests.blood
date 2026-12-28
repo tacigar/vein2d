@@ -16,7 +16,7 @@ test "zooming keeps the point under the mouse still and respects the limits" {
 test "fit shows the whole world in the middle" {
     let c = Camera {}
     c.resize(500.0, 400.0)
-    c.fit(Rect { x: 100.0, y: 100.0, w: 200.0, h: 50.0 }, 50.0)
+    c.fit(Rect { x: 100.0, y: 100.0, width: 200.0, height: 50.0 }, 50.0)
     assert about(c.scale, 2.0)
     let (left, top) = c.to_world(50.0, 200.0)
     assert about(left, 100.0) && about(top, 125.0)
@@ -66,7 +66,7 @@ test "holding still before letting go, or holding again, stops the glide" {
 
 /// A camera on a world from 0 to 1000 each way, on a screen of 400 by 300.
 priv fn limited(elastic: bool) -> Camera {
-    let c = Camera { limits: .Some(Rect { x: 0.0, y: 0.0, w: 1000.0, h: 1000.0 }), elastic }
+    let c = Camera { limits: .Some(Rect { x: 0.0, y: 0.0, width: 1000.0, height: 1000.0 }), elastic }
     c.resize(400.0, 300.0)
     c
 }
@@ -169,7 +169,7 @@ test "a journey ends within the limits, at once without time, and when the world
     c.go_to(0.0, 0.0, 2.0, .{ seconds: 0.5 })
     for _ in 0..60 { c.step(0.016) }
     assert c.x == 0.0 && c.y == 0.0 && c.scale == 2.0
-    c.go_to_fit(Rect { x: 400.0, y: 400.0, w: 100.0, h: 100.0 }, 50.0, .{ seconds: 0.0 })
+    c.go_to_fit(Rect { x: 400.0, y: 400.0, width: 100.0, height: 100.0 }, 50.0, .{ seconds: 0.0 })
     assert !c.is_traveling() && about(c.scale, 2.0) && about(c.center().0, 450.0)
     c.go_to(0.0, 0.0, 1.0, .{})
     c.step(0.016)

@@ -4,7 +4,7 @@ test "dots are drawn like circles, and only those in bounds" {
     let shape = DrawList.new()
     shape.push_shape(Shape.circle(5.0, Color { r: 0.5 }), Transform.at(20.0, 30.0))
     let list = DrawList.new()
-    list.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }))
+    list.set_bounds(.Some(Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }))
     let dot = Dot { x: 10.0, y: 30.0, radius: 5.0, color: Color { r: 0.5 } }
     let there = Transform.at(10.0, 0.0)
     list.push_dots([dot], 1.0, there)
@@ -20,7 +20,7 @@ test "dots are drawn like circles, and only those in bounds" {
 test "a clip cuts dots" {
     let list = DrawList.new()
     let dot = Dot { x: 10.0, y: 10.0, radius: 3.0, color: Color {} }
-    assert list.push_clip(Clip { rect: Rect { x: 0.0, y: 0.0, w: 20.0, h: 20.0 } }, Transform {})
+    assert list.push_clip(Clip { rect: Rect { x: 0.0, y: 0.0, width: 20.0, height: 20.0 } }, Transform {})
     list.push_dots([dot, Dot { x: 20.0, ..dot }, Dot { x: 60.0, ..dot }], 1.0, Transform {})
     list.pop_clip()
     assert list.len() == 2

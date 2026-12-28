@@ -31,7 +31,7 @@ pub fn bench_scene_update_10k(mut b: std.perf.Bencher) -> u64 {
 /// Pushes 10000 sprites that take turns between 8 textures.
 pub fn bench_push_10k(mut b: std.perf.Bencher) -> u64 {
     let list = vein2d.DrawList.new()
-    list.set_bounds(.Some(vein2d.Rect { x: -100.0, y: -100.0, w: 200.0, h: 200.0 }))
+    list.set_bounds(.Some(vein2d.Rect { x: -100.0, y: -100.0, width: 200.0, height: 200.0 }))
     let t = vein2d.Transform.from_parts(1.0, 2.0, 0.5, 1.0, 1.0)
     while b.step() {
         list.clear()
@@ -62,7 +62,7 @@ pub fn bench_push_dots_10k(mut b: std.perf.Bencher) -> u64 {
     let n = vein2d.Node {}
     cloud().show(mut n)
     let list = vein2d.DrawList.new()
-    list.set_bounds(.Some(vein2d.Rect { x: -1000.0, y: -1000.0, w: 2000.0, h: 2000.0 }))
+    list.set_bounds(.Some(vein2d.Rect { x: -1000.0, y: -1000.0, width: 2000.0, height: 2000.0 }))
     while b.step() {
         list.clear()
         list.push_dots(n.dots, 1.0, vein2d.Transform.at(1.0, 2.0))

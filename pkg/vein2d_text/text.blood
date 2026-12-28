@@ -121,8 +121,8 @@ pub fn Font.label(mut f: Font, mut r: vein2d.sdl.Renderer, text: str, style: Sty
                 let sprite = f.pages[cut.page].texture.part(vein2d.Rect {
                     x: cut.x.to_f32()
                     y: cut.y.to_f32()
-                    w: cut.area.width.to_f32()
-                    h: cut.area.height.to_f32()
+                    width: cut.area.width.to_f32()
+                    height: cut.area.height.to_f32()
                 })
                 // Whole pixels, so that glyphs aren't blurred by falling between them.
                 let x = std.f32.round(start + glyph.x) + cut.area.left.to_f32()
@@ -210,8 +210,8 @@ pub fn Font.sharpen(mut f: Font, mut r: vein2d.sdl.Renderer, mut list: vein2d.Dr
         let to_points = 1.0 / (scale * f.density)
         list.add_detail(size, vein2d.Detail {
             texture: texture.id
-            uv: texture.part(vein2d.Rect { x: x.to_f32(), y: y.to_f32(), w: width, h: height }).uv
-            box: vein2d.Rect { x: area.left.to_f32() * to_points, y: -area.top.to_f32() * to_points, w: width * to_points, h: height * to_points }
+            uv: texture.part(vein2d.Rect { x: x.to_f32(), y: y.to_f32(), width, height }).uv
+            box: vein2d.Rect { x: area.left.to_f32() * to_points, y: -area.top.to_f32() * to_points, width: width * to_points, height: height * to_points }
         })
     }
     while f.details.len() > MAX_DETAIL_PAGES {

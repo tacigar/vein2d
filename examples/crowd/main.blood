@@ -19,7 +19,7 @@ priv fn measure(name: str, scale: f32, frames: u64, mut scene: vein2d.Scene, wor
     defer r.device().release_texture(move target)
     let (width, height) = (WIDTH.to_f32(), HEIGHT.to_f32())
     let list = vein2d.DrawList.new()
-    list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: width, h: height }))
+    list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width, height }))
     let list_times: Vec<u64> = []
     let record_times: Vec<u64> = []
     let gpu_times: Vec<u64> = []
@@ -61,7 +61,7 @@ priv fn benchmark(frames: u64) needs { sdl3.Sdl, coretext.CoreText, std.sys.Host
     let rounds: [(bool, bool, bool); 4] = [(false, false, false), (true, false, false), (true, true, false), (true, false, true)]
     for (effects, clipped, faded) in rounds {
         let scene = vein2d.Scene.new()
-        let inner = vein2d.Rect { x: 10.0, y: 10.0, w: WIDTH.to_f32() - 20.0, h: HEIGHT.to_f32() - 20.0 }
+        let inner = vein2d.Rect { x: 10.0, y: 10.0, width: WIDTH.to_f32() - 20.0, height: HEIGHT.to_f32() - 20.0 }
         let frame = scene.add(scene.root(), vein2d.Node { clip: if clipped { .Some(vein2d.Clip { rect: inner, radius: 40.0 }) } else { .None } })
         let world = scene.add(frame, vein2d.Node {})
         add_cards(mut scene, world, SIDE, .{ effects, faded }, icons, mut font, mut r)?
@@ -118,7 +118,7 @@ priv fn explore(max_frames: u64, zoom: u64) needs { sdl3.Sdl, coretext.CoreText 
     let camera = vein2d.Camera.new(0.05, 8.0)
     let (width, height) = window.size()?
     let side = SIDE.to_f32() * SPACING
-    let cards = vein2d.Rect { x: -SPACING / 2.0, y: -SPACING / 2.0, w: side, h: side }
+    let cards = vein2d.Rect { x: -SPACING / 2.0, y: -SPACING / 2.0, width: side, height: side }
     camera.limits = .Some(cards)
     camera.resize(width, height)
     camera.fit(cards, 20.0)
@@ -136,7 +136,7 @@ priv fn explore(max_frames: u64, zoom: u64) needs { sdl3.Sdl, coretext.CoreText 
         previous = now
         scene.update(world) { mut n => camera.place(mut n) }
         list.clear()
-        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w, h }))
+        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width: w, height: h }))
         scene.draw(mut list)
         font.sharpen(mut window.renderer, mut list)?
         let _ = window.draw(vein2d.Color { r: 0.3, g: 0.32, b: 0.38 }, list)?

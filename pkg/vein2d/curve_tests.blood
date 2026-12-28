@@ -28,7 +28,7 @@ test "small curves take fewer pieces, and none are spent out of sight" {
     small.push_curve(ARCH, Transform.from_parts(0.0, 0.0, 0.0, 0.1, 0.1))
     assert small.len() <= 12 && large.len() > small.len() * 5
     let part = DrawList.new()
-    part.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }))
+    part.set_bounds(.Some(Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }))
     part.push_curve(ARCH, Transform.from_parts(0.0, 0.0, 0.0, 8.0, 8.0))
     assert part.len() > 0 && part.len() < large.len() / 2
     part.clear()

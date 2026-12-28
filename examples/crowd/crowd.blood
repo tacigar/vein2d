@@ -42,7 +42,7 @@ pub fn add_cards(mut scene: vein2d.Scene, parent: vein2d.NodeId, side: u64, look
         // Rows know their extent, so those out of sight cost next to nothing.
         let line = scene.add(parent, vein2d.Node {
             y: row.to_f32() * SPACING
-            extent: .Some(vein2d.Rect { x: -half, y: -half, w: side.to_f32() * SPACING, h: SPACING })
+            extent: .Some(vein2d.Rect { x: -half, y: -half, width: side.to_f32() * SPACING, height: SPACING })
         })
         for column in 0..side {
             let i = row * side + column

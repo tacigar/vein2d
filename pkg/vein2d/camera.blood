@@ -86,7 +86,7 @@ pub fn Camera.look_at(mut c: Camera, x: f32, y: f32) {
 /// points left free on every side.
 pub fn Camera.fit(mut c: Camera, world: Rect, padding: f32) {
     c.scale = c.fitting_scale(world, padding)
-    c.look_at(world.x + world.w / 2.0, world.y + world.h / 2.0)
+    c.look_at(world.x + world.width / 2.0, world.y + world.height / 2.0)
 }
 
 /// Travels until `(x, y)` of the world is in the middle of the screen at `scale`, moving and zooming
@@ -108,7 +108,7 @@ pub fn Camera.go_to(mut c: Camera, x: f32, y: f32, scale: f32, timing: Timing) {
 
 /// Travels like `go_to` until the screen shows all of `world`, as after `fit`.
 pub fn Camera.go_to_fit(mut c: Camera, world: Rect, padding: f32, timing: Timing) {
-    c.go_to(world.x + world.w / 2.0, world.y + world.h / 2.0, c.fitting_scale(world, padding), timing)
+    c.go_to(world.x + world.width / 2.0, world.y + world.height / 2.0, c.fitting_scale(world, padding), timing)
 }
 
 /// Whether a journey that `go_to` began is still under way.
@@ -129,8 +129,8 @@ pub fn Camera.stop(mut c: Camera) {
 priv fn Camera.allowed_scale(c: Camera, scale: f32) -> f32 { std.num.max(std.num.min(scale, c.max_scale), c.min_scale) }
 
 priv fn Camera.fitting_scale(c: Camera, world: Rect, padding: f32) -> f32 {
-    let across = std.num.max(c.width - padding * 2.0, 1.0) / std.num.max(world.w, 0.001)
-    let down = std.num.max(c.height - padding * 2.0, 1.0) / std.num.max(world.h, 0.001)
+    let across = std.num.max(c.width - padding * 2.0, 1.0) / std.num.max(world.width, 0.001)
+    let down = std.num.max(c.height - padding * 2.0, 1.0) / std.num.max(world.height, 0.001)
     c.allowed_scale(std.num.min(across, down))
 }
 
@@ -138,7 +138,7 @@ priv fn Camera.fitting_scale(c: Camera, world: Rect, padding: f32) -> f32 {
 priv fn Camera.ranges(c: Camera) -> Option<((f32, f32), (f32, f32))> {
     let .Some(r) = c.limits else { return .None }
     if c.width <= 0.0 || c.height <= 0.0 { return .None }
-    .Some((range(r.x, r.w, c.scale, c.width), range(r.y, r.h, c.scale, c.height)))
+    .Some((range(r.x, r.width, c.scale, c.width), range(r.y, r.height, c.scale, c.height)))
 }
 
 priv fn range(start: f32, size: f32, scale: f32, screen: f32) -> (f32, f32) {

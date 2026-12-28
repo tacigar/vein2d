@@ -198,7 +198,7 @@ test "a node draws its shape, then its sprite, all faded alike" {
 
 test "draw and hit skip everything below a node whose extent is out of the way" {
     let s = Scene.new()
-    let group = s.add(s.root(), Node { x: 50.0, extent: .Some(Rect { x: 0.0, y: 0.0, w: 20.0, h: 20.0 }) })
+    let group = s.add(s.root(), Node { x: 50.0, extent: .Some(Rect { x: 0.0, y: 0.0, width: 20.0, height: 20.0 }) })
     // One inside the extent, and one that breaks the promise.
     let inside = s.add(group, Node { x: 10.0, y: 10.0, sprite: mark(1) })
     let _ = s.add(group, Node { x: -40.0, y: 10.0, sprite: mark(2) })
@@ -207,7 +207,7 @@ test "draw and hit skip everything below a node whose extent is out of the way" 
     s.draw(mut list)
     assert list.len() == 2
     list.clear()
-    list.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 30.0, h: 30.0 }))
+    list.set_bounds(.Some(Rect { x: 0.0, y: 0.0, width: 30.0, height: 30.0 }))
     s.draw(mut list)
     assert list.len() == 0
 }
@@ -216,7 +216,7 @@ test "a clip hides children outside it from drawing and from hits, but not its o
     let s = Scene.new()
     let frame = s.add(s.root(), Node {
         x: 100.0
-        clip: .Some(Clip { rect: Rect { x: 0.0, y: 0.0, w: 50.0, h: 50.0 }, radius: 20.0 })
+        clip: .Some(Clip { rect: Rect { x: 0.0, y: 0.0, width: 50.0, height: 50.0 }, radius: 20.0 })
         shape: .Some(Shape { width: 60.0, height: 60.0, anchor_x: 0.0, anchor_y: 0.0 })
     })
     let big = s.add(frame, Node { sprite: .Some(Sprite { texture: TextureId { raw: 1 }, width: 200.0, height: 200.0 }) })
@@ -237,7 +237,7 @@ test "a node fades as one only while it is faded" {
     let group = s.add(s.root(), Node { fade_as_one: true, sprite: mark(1) })
     let _ = s.add(group, Node { sprite: mark(2) })
     let list = DrawList.new()
-    list.set_bounds(.Some(Rect { x: -50.0, y: -50.0, w: 100.0, h: 100.0 }))
+    list.set_bounds(.Some(Rect { x: -50.0, y: -50.0, width: 100.0, height: 100.0 }))
     s.draw(mut list)
     assert list.len() == 2 && list.pages().is_empty()
     s.update(group) { mut n => n.alpha = 0.5 }

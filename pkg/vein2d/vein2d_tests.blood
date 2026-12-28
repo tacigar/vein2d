@@ -54,7 +54,7 @@ test "a batch holds 16 textures, and the 17th starts another" {
 
 test "whatever lies outside the bounds is left out, however it is turned" {
     let l = DrawList.new()
-    l.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }))
+    l.set_bounds(.Some(Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }))
     l.push(sprite(A), Transform.at(50.0, 50.0))
     l.push(sprite(A), Transform.at(-4.0, 50.0))
     // 10 wide and 20 high, so it reaches the bounds only once it is turned a quarter.
@@ -106,13 +106,13 @@ test "unapply undoes apply, and refuses a flat transform" {
 
 test "part cuts a frame out of a sheet by pixels" {
     let sheet = Texture { id: B, width: 64.0, height: 32.0 }
-    assert sheet.part(Rect { x: 16.0, y: 8.0, w: 16.0, h: 24.0 }) == Sprite {
+    assert sheet.part(Rect { x: 16.0, y: 8.0, width: 16.0, height: 24.0 }) == Sprite {
         texture: B
         width: 16.0
         height: 24.0
-        uv: Rect { x: 0.25, y: 0.25, w: 0.25, h: 0.75 }
+        uv: Rect { x: 0.25, y: 0.25, width: 0.25, height: 0.75 }
     }
-    assert sheet.sprite() == sheet.part(Rect { x: 0.0, y: 0.0, w: 64.0, h: 32.0 })
+    assert sheet.sprite() == sheet.part(Rect { x: 0.0, y: 0.0, width: 64.0, height: 32.0 })
 }
 
 test "shapes join any batch without using a texture" {
@@ -165,7 +165,7 @@ test "an enlarged label asks once for each glyph, and uses the answer from then 
     assert l.textures() == [A]
 
     // The box is relative to the pen.
-    l.add_detail(size, Detail { texture: B, uv: Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.5 }, box: Rect { x: 1.0, y: -10.0, w: 8.0, h: 9.0 } })
+    l.add_detail(size, Detail { texture: B, uv: Rect { x: 0.0, y: 0.0, width: 0.5, height: 0.5 }, box: Rect { x: 1.0, y: -10.0, width: 8.0, height: 9.0 } })
     l.clear()
     l.push_label(label, 1.0, Transform.from_parts(100.0, 0.0, 0.0, 3.0, 3.0))
     let d = l.instances()

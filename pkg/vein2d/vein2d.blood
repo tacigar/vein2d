@@ -22,7 +22,7 @@ priv fn packed(c: Color) -> f32 {
 priv fn byte(x: f32) -> u32 { (std.num.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
 
 @derive(Copy, Eq, Show)
-pub struct Rect { x: f32, y: f32, w: f32, h: f32 }
+pub struct Rect { x: f32, y: f32, width: f32, height: f32 }
 
 /// Names a texture that a backend owns. Only meaningful to the backend that made it.
 @derive(Copy, Eq, Show)
@@ -37,8 +37,8 @@ pub fn Texture.sprite(t: Texture) -> Sprite { Sprite { texture: t.id, width: t.w
 
 /// The rectangle of the texture given in pixels, such as one frame of a sprite sheet.
 pub fn Texture.part(t: Texture, pixels: Rect) -> Sprite {
-    let uv = Rect { x: pixels.x / t.width, y: pixels.y / t.height, w: pixels.w / t.width, h: pixels.h / t.height }
-    Sprite { texture: t.id, width: pixels.w, height: pixels.h, uv }
+    let uv = Rect { x: pixels.x / t.width, y: pixels.y / t.height, width: pixels.width / t.width, height: pixels.height / t.height }
+    Sprite { texture: t.id, width: pixels.width, height: pixels.height, uv }
 }
 
 /// A 2D affine transform. It maps `(px, py)` to `(a*px + c*py + x, b*px + d*py + y)`.
@@ -99,7 +99,7 @@ pub struct Sprite {
     anchor_x: f32 = 0.5
     anchor_y: f32 = 0.5
     /// The part of the texture to show, as fractions of the texture's size.
-    uv: Rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+    uv: Rect = Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }
     /// Multiplies the texture's color.
     tint: Color = Color {}
 }
@@ -303,7 +303,7 @@ pub fn DrawList.clear(mut l: DrawList) {
 }
 
 /// Leaves out whatever is pushed from now on and lies wholly outside `bounds`, usually the
-/// window: `Rect { x: 0.0, y: 0.0, w: width, h: height }`. `.None`, as at first, keeps everything.
+/// window: `Rect { x: 0.0, y: 0.0, width, height }`. `.None`, as at first, keeps everything.
 pub fn DrawList.set_bounds(mut l: DrawList, bounds: Option<Rect>) { l.bounds = bounds }
 
 /// How much of a box can show.
@@ -324,10 +324,10 @@ priv fn seen(mut l: DrawList, x: f32, y: f32, width: f32, height: f32, t: Transf
     let clipped = if l.active_clips.len() == l.first_active { Seen.All } else { seen_through_clips(mut l, middle_x, middle_y, reach_x, reach_y) }
     let .Some(b) = l.bounds else { return clipped }
     if clipped is .None { return .None }
-    let away_x = std.f32.abs(middle_x - b.x - b.w / 2.0)
-    let away_y = std.f32.abs(middle_y - b.y - b.h / 2.0)
-    if away_x >= b.w / 2.0 + reach_x || away_y >= b.h / 2.0 + reach_y { return .None }
-    if away_x + reach_x <= b.w / 2.0 && away_y + reach_y <= b.h / 2.0 { clipped } else { .Part }
+    let away_x = std.f32.abs(middle_x - b.x - b.width / 2.0)
+    let away_y = std.f32.abs(middle_y - b.y - b.height / 2.0)
+    if away_x >= b.width / 2.0 + reach_x || away_y >= b.height / 2.0 + reach_y { return .None }
+    if away_x + reach_x <= b.width / 2.0 && away_y + reach_y <= b.height / 2.0 { clipped } else { .Part }
 }
 
 /// How far antialiasing reaches past the edge of a shape.
@@ -349,7 +349,7 @@ priv fn DrawList.push_seen(mut l: DrawList, s: Sprite, x: f32, y: f32, alpha: f3
     let (left, top) = t.apply(x - s.width * s.anchor_x, y - s.height * s.anchor_y)
     l.add([
         t.a * s.width, t.b * s.width, t.c * s.height, t.d * s.height, left, top,
-        s.uv.x, s.uv.y, s.uv.w, s.uv.h,
+        s.uv.x, s.uv.y, s.uv.width, s.uv.height,
         color, std.f32.from_bits(slot | (l.clip << 8)),
     ])
 }
@@ -378,7 +378,7 @@ pub fn DrawList.push_label(mut l: DrawList, label: Label, alpha: f32, t: Transfo
         // Only a label that crosses the bounds or a clip needs a look at each part.
         if whole is .Part && seen(mut l, x - s.width * s.anchor_x, y - s.height * s.anchor_y, s.width, s.height, placed) is .None { continue }
         if level > 0 && part.glyph != 0 && detail_for(mut l, label.font, part.glyph, level) is .Some(d) {
-            let sharp = Sprite { texture: d.texture, width: d.box.w, height: d.box.h, anchor_x: 0.0, anchor_y: 0.0, uv: d.uv, tint: s.tint }
+            let sharp = Sprite { texture: d.texture, width: d.box.width, height: d.box.height, anchor_x: 0.0, anchor_y: 0.0, uv: d.uv, tint: s.tint }
             l.push_seen(sharp, left + part.pen_x + d.box.x, top + part.pen_y + d.box.y, alpha, placed)
             continue
         }
@@ -532,7 +532,7 @@ pub fn DrawList.push_dots(mut l: DrawList, dots: [Dot], alpha: f32, t: Transform
     let reach_y = std.f32.abs(t.b) + std.f32.abs(t.d)
     let clips = l.active_clips.len() > l.first_active
     let (left, top, right, bottom) = match l.bounds {
-        .Some(b) => (b.x, b.y, b.x + b.w, b.y + b.h)
+        .Some(b) => (b.x, b.y, b.x + b.width, b.y + b.height)
         .None => (-std.f32.INFINITY, -std.f32.INFINITY, std.f32.INFINITY, std.f32.INFINITY)
     }
     l.clip = 0

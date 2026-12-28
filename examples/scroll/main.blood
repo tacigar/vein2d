@@ -31,14 +31,14 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.
     let scene = vein2d.Scene.new()
     let frame = scene.add(scene.root(), vein2d.Node {
         shape: .Some(vein2d.Shape { width: WIDTH, height: HEIGHT, radius: 24.0, anchor_x: 0.0, anchor_y: 0.0, fill: PLAIN })
-        clip: .Some(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, w: WIDTH, h: HEIGHT }, radius: 24.0 })
+        clip: .Some(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, width: WIDTH, height: HEIGHT }, radius: 24.0 })
     })
     let content = scene.add(frame, vein2d.Node {})
     let rows: Vec<vein2d.NodeId> = []
     for i in 0..ROWS {
         let row = scene.add(content, vein2d.Node {
             y: i.to_f32() * ROW_HEIGHT
-            extent: .Some(vein2d.Rect { x: 0.0, y: 0.0, w: WIDTH, h: ROW_HEIGHT })
+            extent: .Some(vein2d.Rect { x: 0.0, y: 0.0, width: WIDTH, height: ROW_HEIGHT })
             shape: .Some(vein2d.Shape { width: WIDTH, height: ROW_HEIGHT, anchor_x: 0.0, anchor_y: 0.0, fill: row_color(i) })
         })
         let text = font.label(mut window.renderer, "${i + 1} 行目", .{})?

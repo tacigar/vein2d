@@ -79,7 +79,7 @@ priv fn run() needs { sdl3.Sdl, coretext.CoreText, std.sys.Fs } fails { sdl3.Err
         // ③ 毎コマ
 
         let (width, height) = window.size()?
-        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: width, h: height }))
+        list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, width, height }))
         list.clear()
         scene.draw(mut list)
         // ④ 描く直前
@@ -195,7 +195,7 @@ pub fn main() -> u8 {
 ```blood
     // ① 準備
     let camera = vein2d.Camera.new(0.25, 8.0)
-    camera.limits = .Some(vein2d.Rect { x: -400.0, y: -250.0, w: 1600.0, h: 1000.0 })
+    camera.limits = .Some(vein2d.Rect { x: -400.0, y: -250.0, width: 1600.0, height: 1000.0 })
     let last_mouse: (f32, f32) = (0.0, 0.0)
 ```
 
@@ -239,7 +239,7 @@ pub fn main() -> u8 {
 ```blood
     // ① 準備
     let sheet = window.add_image(std.sys.Fs.read("examples/slime/slime.png")?)?
-    let slime = sheet.part(vein2d.Rect { x: 0.0, y: 0.0, w: sheet.width / 4.0, h: sheet.height })
+    let slime = sheet.part(vein2d.Rect { x: 0.0, y: 0.0, width: sheet.width / 4.0, height: sheet.height })
     let _ = scene.add(world, vein2d.Node { x: 120.0, y: 200.0, scale_x: 4.0, scale_y: 4.0, sprite: .Some(slime) })
 ```
 
