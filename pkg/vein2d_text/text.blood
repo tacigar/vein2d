@@ -14,6 +14,10 @@ pub struct Style {
     /// the label's size, and emoji don't get it.
     outline: f32 = 0.0
     outline_color: vein2d.Color = vein2d.Color { r: 0.0, g: 0.0, b: 0.0 }
+    /// Lines wider than this many points continue on the next one, breaking between words, or
+    /// between characters in languages such as Japanese. 0 for no limit. The label is as wide as its
+    /// widest line, which can be less.
+    wrap: f32 = 0.0
 }
 
 /// Smallest page. Larger glyphs get a page of their own size.
@@ -81,8 +85,8 @@ pub fn Font.close(move f: Font, mut r: vein2d.sdl.Renderer) needs { coretext.Cor
     coretext.Font.close(move glyphs)
 }
 
-/// Lays out `text`, starting a new line at each `\n`. Long lines don't wrap. Set the result as a
-/// node's `label`.
+/// Lays out `text`, starting a new line at each `\n` and wherever `style.wrap` asks for one. Set
+/// the result as a node's `label`.
 pub fn Font.label(mut f: Font, mut r: vein2d.sdl.Renderer, text: str, style: Style) -> vein2d.Label needs { coretext.CoreText, sdl3.Sdl } fails { sdl3.Error, coretext.Error } {
     let metrics = f.glyphs.metrics()
     let ascent = std.f32.ceil(metrics.ascent)
@@ -90,11 +94,16 @@ pub fn Font.label(mut f: Font, mut r: vein2d.sdl.Renderer, text: str, style: Sty
 
     let lines: Vec<coretext.Line> = []
     let width: f32 = 0.0
+    // Whole pixels, so that rounding up the width below doesn't exceed it.
+    let limit = std.num.max(std.f32.floor(style.wrap * f.density), 1.0)
     for line in text.split("\n") {
-        let shaped = f.glyphs.shape(line)?
-        width = std.num.max(width, std.f32.ceil(shaped.width))
-        lines.push(move shaped)
+        if style.wrap > 0.0 {
+            lines.append_move(f.glyphs.shape_within(line, limit)?)
+        } else {
+            lines.push(f.glyphs.shape(line)?)
+        }
     }
+    for line in lines { width = std.num.max(width, std.f32.ceil(line.width)) }
 
     let parts: Vec<vein2d.Placed> = []
     // Every outline goes behind every letter, so that none covers its neighbour.

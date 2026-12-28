@@ -65,7 +65,8 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
   `DrawList.set_bounds`.
 - Shapes are rectangles, rounded rectangles, circles and lines. There are no ellipses, polygons,
   curves or gradients. Shapes can be blurred, for shadows and glows; pictures and text can't.
-- Text doesn't wrap by itself, and glyphs stay in memory until their font is closed.
+- Each wrapped line of a right-to-left paragraph takes its direction from its own first letter.
+- Glyphs stay in memory until their font is closed.
 - Enlarged text is sharp only if `Font.sharpen` runs every frame, and up to lines of about 512
   pixels. Scaled down, text stays smooth to about a quarter of its size.
 - Frames packed side by side in one image can bleed into each other when they are drawn small with

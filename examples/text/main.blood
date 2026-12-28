@@ -38,7 +38,13 @@ priv fn run(max_frames: u64) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.
         align: .Center,
     )?
     let _ = scene.add(root, vein2d.Node { x: 400.0, y: 240.0, label: centered(move body) })
-    let turning = scene.add(root, vein2d.Node { x: 640.0, y: 400.0 })
+    let story = small.label(
+        mut window.renderer,
+        "長い文章は、指定した幅で自動的に折り返します。Words stay whole, and「句読点」は行の先頭に来ません。",
+        wrap: 280.0,
+    )?
+    let _ = scene.add(root, vein2d.Node { x: 250.0, y: 320.0, label: .Some(story) })
+    let turning = scene.add(root, vein2d.Node { x: 680.0, y: 400.0 })
     let spin = small.label(mut window.renderer, "回転もできる", color: vein2d.Color { r: 0.5, g: 0.9, b: 1.0 })?
     let _ = scene.add(turning, vein2d.Node { label: centered(move spin) })
     let counter = scene.add(root, vein2d.Node { x: 60.0, y: 385.0 })

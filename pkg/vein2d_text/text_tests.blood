@@ -185,3 +185,27 @@ test "pages of enlarged letters don't pile up while zooming through a long text"
         assert font.details.len() == MAX_DETAIL_PAGES
     }
 }
+
+@target(os: "macos")
+test "a wrapped label stays within its width, and keeps the line breaks in the text" {
+    provide { sdl3.Sdl, coretext.CoreText } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = vein2d.sdl.Renderer.new(sdl3.Device.open(true)?, sdl3.RGBA8, .Linear)?
+        defer vein2d.sdl.Renderer.close(move r)
+        let font = Font.system(16.0, 2.0)?
+        defer Font.close(move font, mut r)
+        let line = font.label(mut r, "a", .{})?.height
+        let text = "Long lines continue below.\n\n長い行は次の行に続きます。"
+        let free = font.label(mut r, text, .{})?
+        assert free.height == line * 3.0 && free.width > 100.5
+        for align in [Align.Left, .Center, .Right] {
+            let label = font.label(mut r, text, wrap: 100.5, align: align)?
+            assert label.width <= 100.5 && label.height > line * 4.0
+            // Only spaces at the breaks are gone, and those show nothing anyway.
+            assert label.parts.len() == free.parts.len()
+            for p in label.parts { assert p.x > -2.0 && p.x + p.sprite.width < label.width + 2.0 }
+        }
+        assert font.label(mut r, text, wrap: 1000.0)?.width == free.width
+    }
+}
