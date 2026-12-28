@@ -312,7 +312,7 @@ speaker.play(hit, volume: 0.8, pitch: 1.2)?        // 重ねて鳴らせる
 
 ## アプリにする
 
-`tools/make-app` は、ダブルクリックで動くアプリを作ります。SDL3や画像も中に入るので、Homebrewのない場所でも動きます。
+`tools/make-app` は、このリポジトリの中のパッケージから、ダブルクリックで動くアプリを作ります。SDL3や画像も中に入るので、Homebrewのない場所でも動きます。
 
 ```sh
 tools/make-app パッケージ名 アプリ名 アイコン.png 入れるファイル...
