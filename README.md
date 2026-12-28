@@ -20,6 +20,7 @@ blood test                       # includes an offscreen GPU rendering test
 blood run triangle.main          # Escape quits
 blood run triangle.main -- 60    # stops after 60 frames
 blood run sprites.main           # 10000 bouncing sprites
+blood run orbits.main            # planets and moons in a scene tree
 
 # Without waiting for the display, and with frame times printed at the end:
 blood build sprites.main -o build/sprites && ./build/sprites 100000 600
@@ -28,5 +29,8 @@ blood build sprites.main -o build/sprites && ./build/sprites 100000 600
 ## Known gaps
 
 - With vsync on, SDL's Metal backend sometimes doesn't wait for the display (a plain C program does
-  the same), so an app can draw thousands of frames per second. There is no frame limiter yet.
-- Resources can't be released one at a time: a texture lives as long as its renderer.
+  the same). `vein2d.sdl.Window` caps the frame rate itself; the `triangle` example, which uses
+  `sdl3` alone, doesn't.
+- A texture lives as long as its renderer; textures can't be released one at a time.
+- A group's alpha multiplies into each sprite, so overlapping sprites in a faded group show through
+  each other.
