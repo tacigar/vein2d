@@ -280,6 +280,27 @@ blood pkg add image
 | 枠の中だけ見せる | `Node { clip: .Some(vein2d.Clip { rect: ..., radius: 12.0 }) }` |
 | 重なったものを1枚の絵として薄くする | `Node { alpha: 0.5, fade_as_one: true }` |
 
+## 粒を飛ばす
+
+火花、ほこり、煙のような細かい粒は `Particles` が動かします。粒の1つ1つはノードではないので、何千個あっても軽く済みます。
+
+```blood
+// 準備
+let sparks = vein2d.Particles.new(vein2d.Look { radius: 4.0, pull_y: 400.0, drag: 1.0 })
+let sparks_node = scene.add(world, vein2d.Node {})
+
+// 出したいとき
+sparks.emit(30, .{ x: 400.0, y: 200.0, min_speed: 50.0, max_speed: 250.0 })
+
+// 毎コマ
+sparks.step(seconds)
+scene.update(sparks_node) { mut n => sparks.show(mut n) }
+```
+
+- `Look` は粒の見た目と、かかる力です。大きさと色は、一生の間に `end_radius` と `end_color` へ変わります。
+- 出し方は `emit` の項目で決めます。向きは `angle` と `spread`、寿命は `min_seconds` と `max_seconds` です。
+- 噴水や煙のように出し続けるときは、`emit` の代わりに毎コマ `pour(1秒あたりの数, seconds, ...)` を呼びます。
+
 ## 音を鳴らす
 
 音は `vein2d` ではなく `sdl3` の機能です。`sdl3.init()` の後に `Speaker` を開きます。

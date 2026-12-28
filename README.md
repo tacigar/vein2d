@@ -5,7 +5,7 @@ early experimental stage.
 
 | Package | Role |
 |---|---|
-| `vein2d` | Scene, camera, motion, transforms and batching. Pure Blood, no FFI. |
+| `vein2d` | Scene, camera, motion, particles, transforms and batching. Pure Blood, no FFI. |
 | `vein2d.sdl` | Draws `vein2d` output with SDL3. |
 | `vein2d.text` | Turns text into `vein2d` labels with CoreText. macOS only. |
 | `sdl3` | Standalone SDL3 bindings. Knows nothing about `vein2d`. Also plays sounds and looping music. |
@@ -60,6 +60,8 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
   such groups inside one another adds a pass, and their area is drawn twice.
 - A curve takes an instance for each short piece, from 2 to 128 depending on how large it is on
   screen. Pieces out of sight are left out.
+- For thousands of small things use `Node.dots`, or `Particles`, which fills them in: a dot takes one
+  instance and no node.
 - To keep text sharp while zooming, call `Font.sharpen` after `Scene.draw`. It redraws only the
   letters in sight, and spreads many of them over a few frames.
 
@@ -71,6 +73,7 @@ blood build crowd.main -o build/crowd && ./build/crowd bench
 - With vsync on, SDL's Metal backend sometimes doesn't wait for the display (a plain C program does
   the same). `vein2d.sdl.Window` caps the frame rate itself; the `triangle` example, which uses
   `sdl3` alone, doesn't.
+- Particles are round dots. They can't be pictures, and don't bounce off anything.
 - Clips are rectangles and rounded rectangles; a picture can't be a mask.
 - A group's alpha multiplies into each sprite, so overlapping sprites in a faded group show through
   each other. Set `Node.fade_as_one` to fade the group like one picture; it needs
