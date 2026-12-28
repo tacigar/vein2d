@@ -32,6 +32,8 @@ pub struct Node {
     touchable: bool = true
     /// Drawn first, behind the sprite, the label and the children.
     shape: Option<Shape> = .None
+    /// Drawn over the shape and behind the sprite.
+    curve: Option<Curve> = .None
     sprite: Option<Sprite> = .None
     /// Drawn over the sprite and behind the children.
     label: Option<Label> = .None
@@ -200,7 +202,7 @@ pub fn Scene.to_local(s: Scene, id: NodeId, x: f32, y: f32) -> Option<(f32, f32)
     s.world_transform(id).unapply(x, y)
 }
 
-/// The frontmost node whose shape, sprite or label covers `(x, y)` in the scene's coordinates. Skips what `draw`
+/// The frontmost node whose shape, curve, sprite or label covers `(x, y)` in the scene's coordinates. Skips what `draw`
 /// skips, and nodes that aren't touchable. To ask about a group, use `is_within` on the result.
 pub fn Scene.hit(s: Scene, x: f32, y: f32) -> Option<NodeId> { hit_below(s, s.root, Transform {}, x, y) }
 
@@ -224,6 +226,7 @@ priv fn hit_below(s: Scene, id: NodeId, parent: Transform, x: f32, y: f32) -> Op
         }
     }
     let .Some((px, py)) = local else { return .None }
+    if entry.node.curve is .Some(curve) && curve.covers(px, py) { return .Some(id) }
     if entry.node.shape is .Some(shape) && shape.covers(px, py) { return .Some(id) }
     if entry.node.sprite is .Some(sprite) && sprite.covers(px, py) { return .Some(id) }
     if entry.node.label is .Some(label) && covers(px, py, label.width, label.height, label.anchor_x, label.anchor_y) {
@@ -261,9 +264,11 @@ priv fn draw_node(s: Scene, entry: Entry, t: Transform, alpha: f32, mut list: Dr
         list.push_shape(Shape {
             fill: shape.fill.faded(alpha)
             border_color: shape.border_color.faded(alpha)
+            gradient: if shape.gradient is .Some(g) { .Some(Gradient { to: g.to.faded(alpha), ..g }) } else { .None }
             ..shape
         }, t)
     }
+    if entry.node.curve is .Some(curve) { list.push_curve(Curve { color: curve.color.faded(alpha), ..curve }, t) }
     if entry.node.sprite is .Some(sprite) { list.push(faded(sprite, alpha), t) }
     if entry.node.label is .Some(label) { list.push_label(label, alpha, t) }
     if entry.children.is_empty() { return }

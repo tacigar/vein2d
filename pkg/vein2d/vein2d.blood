@@ -149,14 +149,24 @@ pub struct Label {
     anchor_y: f32 = 0.0
 }
 
-/// A rectangle, rounded rectangle or circle with smooth edges at any scale.
+/// Changes a shape's `fill` evenly into `to` along a straight line across the whole shape.
 @derive(Copy, Eq, Show)
+pub struct Gradient {
+    to: Color
+    /// Radians, clockwise on screen. 0 is from left to right, and a quarter turn from top to bottom.
+    angle: f32 = 0.0
+}
+
+/// A rectangle, rounded rectangle or circle with smooth edges at any scale.
+@derive(Eq, Show)
 pub struct Shape {
     width: f32
     height: f32
     /// Corner radius, at most half the shorter side.
     radius: f32 = 0.0
     fill: Color = Color {}
+    /// A blurred shape ignores it. With an outline too, the shape takes two instances.
+    gradient: Option<Gradient> = .None
     /// Thickness of the outline, which lies inside the edge. 0 for none.
     border: f32 = 0.0
     border_color: Color = Color {}
@@ -200,10 +210,14 @@ pub struct Batch { first: u32, count: u32, first_texture: u32, texture_count: u3
 /// - for a sprite, its uv rectangle (4);
 ///   for a shape, its width, its height, then in the bits of one float the corner radius (low 16
 ///   bits) and outline thickness (high 16 bits) as shares of half the shorter side, then the
-///   outline's color (1), or the blur if there is one;
+///   outline's color (1), or the blur if there is one; a gradient has its angle instead of the
+///   thickness, as a share of a full turn, and its second color instead of the outline's;
+///   for a piece of a curve, a unit vector across its end (2), half its thickness (1), and
+///   `CURVE_START` and `CURVE_END` in the bits of one float (1). Its width vector leads from the
+///   corner, where it starts, to its end, and its height vector is a unit vector across its start;
 /// - the tint or fill color (1);
 /// - an integer in the bits of one float: the low 8 bits are, for a sprite, the place of its texture
-///   in the batch, and for a shape `KIND_SHAPE` or `KIND_BLURRED`; the rest is the number of the clip
+///   in the batch, and for others one of the `KIND` constants; the rest is the number of the clip
 ///   that cuts into the instance, or 0.
 ///
 /// A color is four bytes, red lowest, in the bits of a float.
@@ -211,6 +225,12 @@ pub const INSTANCE_FLOATS: u64 = 12
 
 pub const KIND_SHAPE: u32 = 255
 pub const KIND_BLURRED: u32 = 254
+pub const KIND_GRADIENT: u32 = 253
+pub const KIND_CURVE: u32 = 252
+
+/// Set for the first and the last piece of a curve, which have round ends.
+pub const CURVE_START: u32 = 1
+pub const CURVE_END: u32 = 2
 
 /// One frame's sprites and shapes in back-to-front order. Reuse it with `clear` so that a steady
 /// scene stops allocating.
@@ -371,13 +391,12 @@ pub fn DrawList.push_shape(mut l: DrawList, s: Shape, t: Transform) {
     if seen(mut l, left - blur, top - blur, s.width + blur * 2.0, s.height + blur * 2.0, t) is .None { return }
     let half = std.num.min(s.width, s.height) / 2.0
     let border = if blur > 0.0 { 0.0 } else { std.num.clamp(s.border, 0.0, half) }
-    if s.fill.a <= 0.0 && (border <= 0.0 || s.border_color.a <= 0.0) { return }
-    let n = l.batches.len()
-    if n > 0 {
-        l.batches[n - 1].count += 1
-    } else {
-        l.batches.push(Batch { first: 0, count: 1, first_texture: 0, texture_count: 0 })
+    if s.gradient is .Some(gradient) && blur == 0.0 {
+        push_gradient(mut l, s, gradient, border, t)
+        return
     }
+    if s.fill.a <= 0.0 && (border <= 0.0 || s.border_color.a <= 0.0) { return }
+    count_textureless(mut l)
     let (x, y) = t.apply(left, top)
     let fill = l.color_of(s.fill)
     let corner = share(s.corner() / half) | (share(border / half) << 16)
@@ -388,6 +407,40 @@ pub fn DrawList.push_shape(mut l: DrawList, s: Shape, t: Transform) {
         if blur > 0.0 { blur } else if border > 0.0 { packed(s.border_color) } else { fill },
         fill, std.f32.from_bits((if blur > 0.0 { KIND_BLURRED } else { KIND_SHAPE }) | (l.clip << 8)),
     ])
+}
+
+/// Counts one more instance that uses no texture, which any batch can take.
+@inline
+priv fn count_textureless(mut l: DrawList) {
+    let n = l.batches.len()
+    if n > 0 {
+        l.batches[n - 1].count += 1
+    } else {
+        l.batches.push(Batch { first: 0, count: 1, first_texture: 0, texture_count: 0 })
+    }
+}
+
+/// Adds an instance without a texture, whose place in the bounds and clips `seen` has just told.
+priv fn push_piece(mut l: DrawList, kind: u32, color: Color, f: [f32; 10]) {
+    count_textureless(mut l)
+    let bits = l.color_of(color)
+    l.add([f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], bits, std.f32.from_bits(kind | (l.clip << 8))])
+}
+
+/// Draws the fill of `s`, and then its outline as a shape of its own.
+priv fn push_gradient(mut l: DrawList, s: Shape, g: Gradient, border: f32, t: Transform) {
+    // The fill ends below the middle of the outline, or it would shine through at the edge.
+    let inset = border / 2.0
+    let width = s.width - border
+    let height = s.height - border
+    if width > 0.0 && height > 0.0 && (s.fill.a > 0.0 || g.to.a > 0.0) {
+        let (x, y) = t.apply(inset - s.width * s.anchor_x, inset - s.height * s.anchor_y)
+        let turns = g.angle / (std.f32.PI * 2.0)
+        let radius = std.num.max(s.corner() - inset, 0.0) / (std.num.min(width, height) / 2.0)
+        let bits = share(radius) | (share(turns - std.f32.floor(turns)) << 16)
+        push_piece(mut l, KIND_GRADIENT, s.fill, [t.a * width, t.b * width, t.c * height, t.d * height, x, y, width, height, std.f32.from_bits(bits), packed(g.to)])
+    }
+    if border > 0.0 { l.push_shape(Shape { fill: Color { a: 0.0, ..s.border_color }, gradient: .None, ..s }, t) }
 }
 
 /// 0 to 1 as 16 bits.

@@ -387,3 +387,57 @@ test "a layer that is fully there looks as if it weren't one, also on a dense di
         assert lit > 500
     }
 }
+
+@target(os: "macos")
+test "a gradient runs across the whole shape, at an angle if asked, with sharp edges" {
+    provide { sdl3.Sdl } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = offscreen()?
+        defer Renderer.close(move r)
+        let list = vein2d.DrawList.new()
+        let red = vein2d.Color { r: 1.0, g: 0.0, b: 0.0 }
+        let blue = vein2d.Color { r: 0.0, g: 0.0, b: 1.0 }
+        let shape = vein2d.Shape { width: 20.0, height: 20.0, fill: red, gradient: .Some(vein2d.Gradient { to: blue }) }
+        list.push_shape(shape, vein2d.Transform.at(16.0, 16.0))
+        let p = render(mut r, list)?
+        // Pixels are half a step from the edges: 1/40 of the way.
+        assert close(pixel(p, 6, 16), (249, 0, 6)) && close(pixel(p, 25, 8), (6, 0, 249)) && close(pixel(p, 15, 16), (134, 0, 121))
+        assert pixel(p, 5, 16) == (0, 0, 0) && pixel(p, 26, 16) == (0, 0, 0)
+
+        list.clear()
+        let down = vein2d.Gradient { to: blue, angle: std.f32.HALF_PI }
+        list.push_shape(vein2d.Shape { gradient: .Some(down), border: 2.0, border_color: vein2d.Color { r: 0.0, g: 1.0, b: 0.0 }, ..shape }, vein2d.Transform.at(16.0, 16.0))
+        let q = render(mut r, list)?
+        assert pixel(q, 6, 16) == (0, 255, 0) && pixel(q, 16, 7) == (0, 255, 0)
+        let (top, bottom) = (pixel(q, 16, 9), pixel(q, 16, 22))
+        assert top.0 > 200 && top.2 < 50 && bottom.0 < 50 && bottom.2 > 200 && close(pixel(q, 9, 16), pixel(q, 22, 16))
+    }
+}
+
+@target(os: "macos")
+test "a half clear curve is even all along, without gaps or overlaps between its pieces" {
+    provide { sdl3.Sdl } {
+        sdl3.init()?
+        defer sdl3.quit()
+        let r = offscreen()?
+        defer Renderer.close(move r)
+        for layered in [false, true] {
+            let list = vein2d.DrawList.new()
+            list.set_bounds(.Some(vein2d.Rect { x: 0.0, y: 0.0, w: 32.0, h: 32.0 }))
+            let alpha: f32 = if layered { 1.0 } else { 0.5 }
+            let curve = vein2d.Curve { start: (5.0, 5.0), bend1: (5.0, 27.0), bend2: (27.0, 27.0), end: (27.0, 5.0), thickness: 6.0, color: vein2d.Color { a: alpha } }
+            if layered { assert list.push_layer() }
+            list.push_curve(curve, vein2d.Transform {})
+            if layered { list.pop_layer(0.5) }
+            let p = render(mut r, list)?
+            for i in 0..41u64 {
+                let (x, y) = curve.point(i.to_f32() / 40.0)
+                assert close(pixel(p, x.to_u64(), y.to_u64()), (128, 128, 128))
+            }
+            for i in 0..p.len() / 4 { assert p[i * 4] <= 130 }
+            // Round ends: they reach up by half the thickness, but not into the corners.
+            assert pixel(p, 5, 2).0 > 60 && pixel(p, 2, 2).0 < 30 && pixel(p, 16, 8) == (0, 0, 0) && pixel(p, 5, 0) == (0, 0, 0)
+        }
+    }
+}

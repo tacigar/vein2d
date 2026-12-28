@@ -268,10 +268,21 @@ priv fn widen(mut l: DrawList) {
     let floats = l.data[l.used - INSTANCE_FLOATS..l.used]
     let (ax, ay, bx, by) = (floats[0], floats[1], floats[2], floats[3])
     let kind = floats[11].to_bits() & 255
+    if kind == KIND_CURVE {
+        let reach = floats[8] + EDGE
+        // Round ends reach further along the piece too, so take a square around each end.
+        l.extent = Extent {
+            left: std.num.min(l.extent.left, floats[4] + std.num.min(ax, 0.0) - reach)
+            top: std.num.min(l.extent.top, floats[5] + std.num.min(ay, 0.0) - reach)
+            right: std.num.max(l.extent.right, floats[4] + std.num.max(ax, 0.0) + reach)
+            bottom: std.num.max(l.extent.bottom, floats[5] + std.num.max(ay, 0.0) + reach)
+        }
+        return
+    }
     // Shapes reach past their edge, as in the renderer's shader.
     let room_x: f32 = 0.0
     let room_y: f32 = 0.0
-    if kind >= KIND_BLURRED {
+    if kind >= KIND_CURVE {
         room_x = EDGE / std.num.max(std.f32.sqrt(ax * ax + ay * ay), 0.0001)
         room_y = EDGE / std.num.max(std.f32.sqrt(bx * bx + by * by), 0.0001)
         if kind == KIND_BLURRED {

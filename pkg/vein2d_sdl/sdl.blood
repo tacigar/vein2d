@@ -19,8 +19,9 @@ struct Fragment {
     float4 pos [[position]];
     // Texture coordinates of a sprite; the distance from the middle of a shape.
     float2 at;
-    float4 color [[flat]];
-    float4 border [[flat]];
+    // Not flat, because gradients blend them from corner to corner.
+    float4 color;
+    float4 border;
     // Of a shape: half its width and height, its corner radius, and its outline thickness or blur.
     float4 shape [[flat]];
     uint kind [[flat]];
@@ -34,7 +35,9 @@ struct Clip {
     float4 rest;  // corner radius, the clip around this one
 };
 constant uint BLURRED = 254;
-constant uint SHAPE = 255;
+constant uint GRADIENT = 253;
+constant uint CURVE = 252;
+constant uint FIRST_SHAPE = 252;
 
 static float4 premultiplied(float4 c) { return float4(c.rgb * c.a, c.a); }
 
@@ -48,7 +51,24 @@ vertex Fragment vs(Instance in [[stage_in]], uint id [[vertex_id]],
     out.border = 0.0;
     out.shape = 0.0;
     float4 data = as_type<float4>(in.data);
-    if (out.kind < BLURRED) {
+    float2 p;
+    if (out.kind == CURVE) {
+        // A curve is a straight line with round ends that was bent: `at` tells how far a pixel is
+        // from it, and how far into an end, as if it were still straight.
+        float half_width = data.z;
+        float reach = half_width + 1.5;
+        float side = c.y * 2.0 - 1.0;
+        float run = length(in.axes.xy);
+        bool at_end = id & 1;
+        bool rounded = in.data.w & (at_end ? 2 : 1);
+        float outward = at_end ? 1.0 : -1.0;
+        out.at = float2(rounded ? outward * (run + reach) : 0.0, side * reach);
+        out.shape = float4(run + half_width, half_width, half_width, 0.0);
+        out.border = out.color;
+        p = at_end ? in.corner + in.axes.xy : in.corner;
+        p += (at_end ? data.xy : in.axes.zw) * side * reach;
+        if (rounded) p += in.axes.xy * (outward * reach / max(run, 1e-4));
+    } else if (out.kind < FIRST_SHAPE) {
         out.at = data.xy + data.zw * c;
     } else {
         float2 size = data.xy;
@@ -62,8 +82,15 @@ vertex Fragment vs(Instance in [[stage_in]], uint id [[vertex_id]],
         float2 room = 1.5 / length_on_screen + (blurred ? data.w / size : float2(0.0));
         c += (c * 2.0 - 1.0) * room;
         out.at = (c - 0.5) * size;
+        if (out.kind == GRADIENT) {
+            float angle = (in.data.z >> 16) * (2.0 * M_PI_F / 65535.0);
+            float2 way = float2(cos(angle), sin(angle));
+            out.color = mix(out.color, out.border, dot(out.at, way) / dot(abs(way), size) + 0.5);
+            out.border = out.color;
+            out.shape.w = 0.0;
+        }
     }
-    float2 p = in.axes.xy * c.x + in.axes.zw * c.y + in.corner;
+    if (out.kind != CURVE) p = in.axes.xy * c.x + in.axes.zw * c.y + in.corner;
     out.place = p;
     out.pos = float4(p.x / view.x * 2.0 - 1.0, 1.0 - p.y / view.y * 2.0, 0.0, 1.0);
     return out;
@@ -81,7 +108,7 @@ static float pixels_per_unit(float edge) {
 
 static float4 unclipped(Fragment in, array<texture2d<float>, 16> images, sampler smp) {
     float4 color;
-    if (in.kind < BLURRED) {
+    if (in.kind < FIRST_SHAPE) {
         color = images[in.kind].sample(smp, in.at) * in.color;
     } else {
         float edge = edge_distance(in.at, in.shape.xy, in.shape.z);

@@ -1,0 +1,69 @@
+namespace vein2d
+
+priv const ARCH: Curve = Curve { start: (0.0, 0.0), bend1: (0.0, 100.0), bend2: (100.0, 100.0), end: (100.0, 0.0), thickness: 4.0 }
+
+test "pieces follow one another, and only the outer two have round ends" {
+    let l = DrawList.new()
+    l.push_curve(ARCH, Transform.at(10.0, 20.0))
+    let d = l.instances()
+    let n = l.len()
+    assert n > 8 && l.batches().len() == 1
+    for i in 0..n {
+        let f = d[i * INSTANCE_FLOATS..(i + 1) * INSTANCE_FLOATS]
+        assert f[11].to_bits() & 255 == KIND_CURVE
+        assert f[9].to_bits() == (if i == 0 { CURVE_START } else if i == n - 1 { CURVE_END } else { 0 })
+        if i + 1 < n {
+            let next = d[(i + 1) * INSTANCE_FLOATS..(i + 2) * INSTANCE_FLOATS]
+            // Exactly, or there would be gaps.
+            assert f[4] + f[0] == next[4] && f[5] + f[1] == next[5] && f[6] == next[2] && f[7] == next[3]
+        }
+    }
+    assert d[4] == 10.0 && d[5] == 20.0
+}
+
+test "small curves take fewer pieces, and none are spent out of sight" {
+    let large = DrawList.new()
+    large.push_curve(ARCH, Transform.from_parts(0.0, 0.0, 0.0, 8.0, 8.0))
+    let small = DrawList.new()
+    small.push_curve(ARCH, Transform.from_parts(0.0, 0.0, 0.0, 0.1, 0.1))
+    assert small.len() <= 12 && large.len() > small.len() * 5
+    let part = DrawList.new()
+    part.set_bounds(.Some(Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }))
+    part.push_curve(ARCH, Transform.from_parts(0.0, 0.0, 0.0, 8.0, 8.0))
+    assert part.len() > 0 && part.len() < large.len() / 2
+    part.clear()
+    part.push_curve(ARCH, Transform.at(200.0, 0.0))
+    assert part.len() == 0
+}
+
+test "a curve is hit on its line alone" {
+    // Its highest point is three quarters of the way to the bends.
+    assert ARCH.covers(50.0, 75.0) && ARCH.covers(50.0, 76.5) && ARCH.covers(0.0, 0.0)
+    assert !ARCH.covers(50.0, 79.0) && !ARCH.covers(50.0, 40.0) && !ARCH.covers(300.0, 0.0)
+    let s = Scene.new()
+    let id = s.add(s.root(), Node { x: 10.0, curve: .Some(ARCH) })
+    assert s.hit(60.0, 75.0) == .Some(id) && s.hit(60.0, 40.0) == .None
+}
+
+test "a curve without length is a dot, and a straight one is straight" {
+    let l = DrawList.new()
+    l.push_curve(Curve { start: (5.0, 5.0), bend1: (5.0, 5.0), bend2: (5.0, 5.0), end: (5.0, 5.0), thickness: 4.0 }, Transform {})
+    assert l.len() == 2
+    // Its places and directions are numbers, though nothing tells a direction.
+    for i in 0..9u64 { assert !std.f32.is_nan(l.instances()[i]) && !std.f32.is_nan(l.instances()[INSTANCE_FLOATS + i]) }
+    let link = Curve.link((0.0, 0.0), (10.0, 0.0), 2.0, Color {})
+    assert link.point(0.5) == (5.0, 0.0)
+}
+
+test "a gradient fades with its node, and an outline takes a second instance" {
+    let s = Scene.new()
+    let shape = Shape { width: 20.0, height: 10.0, gradient: .Some(Gradient { to: Color { r: 0.0, g: 0.0, b: 1.0 } }) }
+    let id = s.add(s.root(), Node { alpha: 0.5, shape: .Some(shape.clone()) })
+    let l = DrawList.new()
+    s.draw(mut l)
+    assert l.len() == 1 && l.instances()[9] == packed(Color { r: 0.0, g: 0.0, b: 1.0, a: 0.5 })
+    s.update(id) { mut n => n.shape = .Some(Shape { border: 2.0, ..shape }) }
+    l.clear()
+    s.draw(mut l)
+    assert l.len() == 2
+}
