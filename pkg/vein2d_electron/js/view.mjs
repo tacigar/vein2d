@@ -30,8 +30,37 @@ const coveringRects = (element, at) => {
 }
 
 /**
- * Opens a native view behind `element`, and keeps it there until `close`. The element and everything
- * behind it have to be see-through. `onMessage` gets the texts that the view sends.
+ * Takes away the backgrounds of `element` and everything it is in, which would hide the view, and
+ * paints the innermost one's color around the element instead. `place` tells where that is.
+ */
+const openHole = element => {
+  const changed = []
+  let color = null
+  for (let at = element; at; at = at.parentElement) {
+    const { backgroundColor, backgroundImage } = getComputedStyle(at)
+    const isClear = /^rgba\(.*, 0\)$/.test(backgroundColor)
+    if (isClear && backgroundImage === 'none') continue
+    if (!isClear) color ??= backgroundColor
+    changed.push([at, at.style.getPropertyValue('background'), at.style.getPropertyPriority('background')])
+    at.style.setProperty('background', 'transparent', 'important')
+  }
+  const around = document.createElement('div')
+  around.style.cssText = `position: fixed; z-index: -1; pointer-events: none; box-shadow: 0 0 0 200vmax ${color ?? 'white'}`
+  document.body.append(around)
+  return {
+    place: ([x, y, width, height]) => {
+      Object.assign(around.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` })
+    },
+    close: () => {
+      around.remove()
+      changed.forEach(([at, value, priority]) => at.style.setProperty('background', value, priority))
+    },
+  }
+}
+
+/**
+ * Opens a native view behind `element`, and keeps it there until `close`. Until then, the element and
+ * everything it is in have no background. `onMessage` gets the texts that the view sends.
  *
  *   const cards = openView(element, 'cards_view', text => ...)
  *   cards.send('all')
@@ -43,6 +72,8 @@ export const openView = (element, name, onMessage) => {
   let closed = false
   let frame = 0
   let last = ''
+  const hole = openHole(element)
+  hole.place(rect(element))
   const waiting = []
   const early = []
   const stop = vein.listen((from, text) => {
@@ -54,7 +85,10 @@ export const openView = (element, name, onMessage) => {
     const at = rect(element)
     const covered = coveringRects(element, at).flat()
     const now = JSON.stringify([at, covered])
-    if (now !== last) vein.place(id, at, covered)
+    if (now !== last) {
+      hole.place(at)
+      vein.place(id, at, covered)
+    }
     last = now
     frame = requestAnimationFrame(follow)
   }
@@ -76,6 +110,7 @@ export const openView = (element, name, onMessage) => {
       stop()
       cancelAnimationFrame(frame)
       if (id !== null) vein.close(id)
+      hole.close()
     },
   }
 }
