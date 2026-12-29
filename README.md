@@ -79,6 +79,22 @@ JavaScript is busy.
   inside an archive. Give its path under `process.resourcesPath` to `attachViews`, and let the app's own
   signing cover the files.
 
+## In a browser
+
+The same views run in a browser as WebAssembly, drawn with WebGL 2, without changes to their code:
+[examples/web](examples/web) shows the page above that way.
+
+- `tools/make-web-view PACKAGE [FOLDER [PROJECT]]` builds one. It needs a clang that knows wasm32, such as the one of
+  wasi-sdk, and Binaryen's wasm-opt.
+- `window.vein = webViews({ wasm, startWorker })` from `pkg/vein2d_web/js` takes the place of the preload script.
+  `<VeinView>` and `openView` then work as in Electron.
+- Each view draws in a worker of its own, so it stays smooth while the page is busy, and the page while the view is.
+- A strict Content-Security-Policy has to allow `'wasm-unsafe-eval'` in `script-src`, and the worker's script.
+- A view can use of `vein2d.sdl` and `sdl3` what `pkg/vein2d_web` has, and nothing of `std.sys`: there are no files.
+  `Font.named` opens a font that the page can use.
+- Text with letters that join, such as Arabic, is one picture for each line. Firefox may leave such text out.
+- If the browser takes the graphics away, the view stops and `onError` is told.
+
 ## Before a push
 
 `git config core.hooksPath .githooks`, once per clone, makes `git push` run `blood check`, `blood lint`
