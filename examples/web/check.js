@@ -1,5 +1,6 @@
 // Uses the example by itself in the engines of Chrome, Safari and Firefox, or only in those named, and fails
 // if something doesn't work. Pictures go to build/web. `npx playwright install` gets the engines.
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import * as playwright from 'playwright'
 import { serve } from './serve.js'
@@ -8,6 +9,54 @@ const sleep = ms => new Promise(done => setTimeout(done, ms))
 const folder = path.join(import.meta.dirname, '../../build/web')
 const named = process.argv.slice(2)
 const engines = named.length ? named : ['chromium', 'webkit', 'firefox']
+
+/** Colors of a picture at points of the page, which are twice as many pixels from its corner. */
+const colorsAt = async (browser, picture, points) => {
+  const page = await browser.newPage()
+  const colors = await page.evaluate(async ([data, points]) => {
+    const image = new Image()
+    image.src = data
+    await image.decode()
+    const context = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d')
+    context.drawImage(image, 0, 0)
+    return points.map(([x, y]) => [...context.getImageData(x * 2, y * 2, 1, 1).data].slice(0, 3))
+  }, [`data:image/png;base64,${picture.toString('base64')}`, points])
+  await page.close()
+  return colors
+}
+const isNear = (color, wanted) => color.every((part, i) => Math.abs(part - wanted[i]) < 6)
+
+const checkGallery = async (browser, page, picture, check) => {
+  const news = () => page.evaluate(() => window.news)
+  const send = async text => {
+    const before = (await news()).length
+    await page.evaluate(text => window.send(text), text)
+    await page.waitForFunction(before => window.news.length > before, before)
+    return (await news()).at(-1)
+  }
+  await page.waitForFunction(() => window.news?.includes('ready'), null, { timeout: 5000 })
+  await sleep(300)
+  const shown = await picture('gallery')
+  const row = Array.from({ length: 16 }, (_, i) => i)
+  const textures = await colorsAt(browser, shown, [...row.map(i => [30 + i * 20, 32]), ...row.map(i => [30 + i * 20, 48])])
+  const wrong = textures.flatMap((color, i) => {
+    // The clip ends in the middle of the last column.
+    const wanted = i < 16 ? i : i % 2 ? 15 : 0
+    return isNear(color, [wanted * 16 + 8, 128, 0]) || i % 16 === 15 ? [] : [`${i}: ${color}`]
+  })
+  check('16 textures and a clip fit in one batch', wrong.length === 0, wrong.join(' '))
+  const [last, corner] = await colorsAt(browser, shown, [[322, 40], [21, 21]])
+  check('the clip hides what is outside', isNear(last, [248, 128, 0]) && isNear(corner, [26, 26, 38]), `${last} ${corner}`)
+  const [one, both, single, double] = await colorsAt(browser, shown, [[25, 100], [60, 100], [125, 100], [160, 100]])
+  check('a group fades as one', isNear(one, both) && !isNear(single, double) && isNear(one, single), `${one} ${both} ${single} ${double}`)
+  check('bytes that are no font are refused', await send('00010203') === 'bad font')
+  const file = '/System/Library/Fonts/Supplemental/Courier New.ttf'
+  if (existsSync(file)) {
+    const answer = await send(readFileSync(file).toString('hex'))
+    // Every letter of it is 0.6 times as wide as it is high.
+    check('a font can come from a file', Math.abs(Number(answer.replace('width ', '')) - 96) < 1.5, answer)
+  }
+}
 
 const checkIn = async (engine, address) => {
   const lines = []
@@ -80,6 +129,9 @@ const checkIn = async (engine, address) => {
       await settle(now => now > 0)
     }
     check('the view closes and opens again', await page.locator('canvas').count() === 1 && await zoom() > 0)
+    await page.setViewportSize({ width: 1200, height: 772 })
+    await page.goto(`${address}gallery.html`)
+    await checkGallery(browser, page, picture, check)
     check('nothing complained', errors.length === 0, errors.join('\n'))
   } catch (error) {
     check('the example can be used', false, error.message)

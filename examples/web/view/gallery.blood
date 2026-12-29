@@ -1,0 +1,123 @@
+/// One of everything that vein2d draws, at places that ../check.js knows. The page sends the bytes of a font
+/// in hexadecimal, and is told what became of it.
+namespace gallery_view
+
+priv fn color(r: f32, g: f32, b: f32) -> vein2d.Color { vein2d.Color { r, g, b } }
+
+priv fn box(width: f32, height: f32, fill: vein2d.Color) -> vein2d.Shape { vein2d.Shape { width, height, anchor_x: 0.0, anchor_y: 0.0, fill } }
+
+/// Sixteen textures in one clipped row, each a little redder: more than are left next to the clips. The first
+/// and the last take turns below it.
+priv fn add_textures(mut scene: vein2d.Scene, mut r: vein2d.sdl.Renderer) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let row = scene.add(scene.root(), vein2d.Node {
+        x: 20.0, y: 20.0, clip: .Some(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, width: 310.0, height: 40.0 }, radius: 10.0 })
+    })
+    let all: Vec<vein2d.Texture> = []
+    for i in 0..16u32 { all.push(r.add_texture(1, 1, [(i * 16 + 8).to_u8(), 128, 0, 255])?) }
+    for i in 0..32 {
+        let shown = if i < 16 { i } else if i % 2 == 0 { 0 } else { 15 }
+        let sprite = vein2d.Sprite { width: 20.0, height: 20.0, anchor_x: 0.0, anchor_y: 0.0, ..all[shown].sprite() }
+        let _ = scene.add(row, vein2d.Node { x: (i % 16).to_f32() * 20.0, y: (i / 16).to_f32() * 20.0, sprite: .Some(sprite) })
+    }
+}
+
+priv fn add_shapes(mut scene: vein2d.Scene) {
+    let root = scene.root()
+    // Two that overlap and fade as one, then two that don't.
+    for i in 0..2 {
+        let pair = scene.add(root, vein2d.Node { x: 20.0 + i.to_f32() * 100.0, y: 80.0, alpha: 0.5, fade_as_one: i == 0 })
+        for n in 0..2 { let _ = scene.add(pair, vein2d.Node { x: n.to_f32() * 30.0, shape: .Some(box(50.0, 50.0, color(1.0, 1.0, 1.0))) }) }
+    }
+    let _ = scene.add(root, vein2d.Node {
+        x: 220.0, y: 80.0
+        shape: .Some(vein2d.Shape {
+            gradient: .Some(vein2d.Gradient { to: color(0.0, 0.0, 1.0) }), border: 3.0, radius: 12.0
+            ..box(100.0, 50.0, color(1.0, 0.0, 0.0))
+        })
+    })
+    let _ = scene.add(root, vein2d.Node { x: 380.0, y: 105.0, shape: .Some(vein2d.Shape { blur: 12.0, ..vein2d.Shape.circle(20.0, color(1.0, 0.8, 0.2)) }) })
+    let _ = scene.add(root, vein2d.Node { curve: .Some(vein2d.Curve.link((20.0, 160.0), (420.0, 220.0), 6.0, color(0.3, 0.9, 0.5))) })
+    // A clip in a turned clip.
+    let turned = scene.add(root, vein2d.Node {
+        x: 400.0, y: 20.0, rotation: 0.3, clip: .Some(vein2d.Clip { rect: vein2d.Rect { x: 0.0, y: 0.0, width: 60.0, height: 40.0 }, radius: 8.0 })
+    })
+    let inner = scene.add(turned, vein2d.Node { clip: .Some(vein2d.Clip { rect: vein2d.Rect { x: 20.0, y: 10.0, width: 100.0, height: 100.0 }, radius: 10.0 }) })
+    let _ = scene.add(inner, vein2d.Node { shape: .Some(box(200.0, 200.0, color(0.9, 0.3, 0.9))) })
+    let dots: Vec<vein2d.Dot> = []
+    for i in 0..12 { dots.push(vein2d.Dot { x: i.to_f32() * 12.0, y: 0.0, radius: 5.0, softness: i.to_f32() / 12.0, color: color(1.0, 1.0, 1.0) }) }
+    let _ = scene.add(root, vein2d.Node { x: 20.0, y: 180.0, dots })
+}
+
+priv fn add_texts(mut scene: vein2d.Scene, mut font: vein2d.text.Font, mut r: vein2d.sdl.Renderer) needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } {
+    let texts = [
+        "Words that go on until they need another line, supercalifragilisticexpialidocious.",
+        "日本語の文章は、文字の間で折り返します。「かぎ括弧」や、句読点。",
+        "👩‍👩‍👧 🇯🇵 e\u{301} مرحبا नमस्ते",
+    ]
+    for i in 0..texts.len() {
+        let label = font.label(mut r, texts[i], .{ wrap: 180.0, outline: if i == 1 { 2.0 } else { 0.0 } })?
+        let at = scene.add(scene.root(), vein2d.Node {
+            x: 20.0 + i.to_f32() * 200.0, y: 250.0
+            shape: .Some(box(180.0, label.height, color(0.25, 0.25, 0.35)))
+        })
+        let _ = scene.add(at, vein2d.Node { label: .Some(label) })
+    }
+}
+
+priv fn digit(b: u8) -> u8 { if b >= 97 { b - 87 } else { b - 48 } }
+
+priv fn hex(text: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(text)
+    let out: Vec<u8> = Vec.with_capacity(bytes.len() / 2)
+    for i in 0..bytes.len() / 2 { out.push(digit(bytes[i * 2]) * 16 + digit(bytes[i * 2 + 1])) }
+    out
+}
+
+/// How wide a text is in a font of its own.
+priv fn width_in(file: [u8], mut window: vein2d.sdl.Window) -> f32 needs { sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } {
+    let font = vein2d.text.Font.from_data(file, 40.0, window.pixel_density())?
+    defer vein2d.text.Font.close(move font, mut window.renderer)
+    font.label(mut window.renderer, "iiii", .{})?.width
+}
+
+priv fn show(host: vein2d.electron.Host) needs { vein2d.electron.Bridge, sdl3.Sdl, coretext.CoreText } fails { sdl3.Error, coretext.Error } {
+    let window = host.open_window(.Linear)?
+    defer vein2d.sdl.Window.close(move window)
+    let font = vein2d.text.Font.named("Arial", 16.0, window.pixel_density())?
+    defer vein2d.text.Font.close(move font, mut window.renderer)
+    let scene = vein2d.Scene.new()
+    add_textures(mut scene, mut window.renderer)?
+    add_shapes(mut scene)
+    add_texts(mut scene, mut font, mut window.renderer)?
+    host.send("ready")
+    let list = vein2d.DrawList.new()
+    let is_open = true
+    while is_open {
+        while host.poll() is .Some(input) {
+            match input {
+                .Close => is_open = false
+                .Message { text } => {
+                    let width: Option<f32> = try width_in(hex(text), mut window)
+                    host.send(if width is .Some(w) { "width $w" } else { "bad font" })
+                }
+                _ => {}
+            }
+        }
+        let (width, height) = window.size()?
+        list.begin(width, height)
+        scene.draw(mut list)
+        font.sharpen(mut window.renderer, mut list)?
+        let _ = window.draw(color(0.1, 0.1, 0.15), list)?
+    }
+}
+
+@export("vein_view_run")
+pub fn run(raw: u64) {
+    provide { vein2d.electron.Bridge, sdl3.Sdl, coretext.CoreText } {
+        let host = vein2d.electron.Host.new(raw)
+        try { show(host)? } catch {
+            sdl3.Error { message } => host.send("SDL: $message")
+            coretext.Error.BadFont | coretext.Error.Failed => host.send("CoreText couldn't make the text")
+        }
+    }
+}

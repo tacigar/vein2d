@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "../../tools/make-web-view cards_view && npm run bundle",
-    "bundle": "esbuild app.jsx worker=vein2d-web/worker --bundle --format=esm --preserve-symlinks --jsx=automatic --define:process.env.NODE_ENV=\\\"production\\\" --outdir=../../build/web --log-level=warning",
+    "build": "../../tools/make-web-view cards_view && ../../tools/make-web-view gallery_view && npm run bundle",
+    "bundle": "esbuild app.jsx gallery.js worker=vein2d-web/worker --bundle --format=esm --preserve-symlinks --jsx=automatic --define:process.env.NODE_ENV=\\\"production\\\" --outdir=../../build/web --log-level=warning",
     "start": "npm run build && node serve.js",
     "check": "npm run build && node check.js"
   },
