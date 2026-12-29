@@ -9,6 +9,25 @@ priv fn any_pixel(rgba: [u8], f: (u8, u8, u8, u8) -> bool) -> bool {
 }
 
 @target(os: "macos")
+test "a font can be opened by its name" {
+    provide { CoreText } {
+        let width_of = [0.0f32, 0.0]
+        let names = ["Courier", "Helvetica"]
+        for i in 0..2 {
+            let font = Font.named(names[i], 100.0)?
+            defer Font.close(move font)
+            width_of[i] = font.shape("i")?.width
+        }
+        // Every character of Courier is equally wide.
+        assert width_of[0] > 50.0
+        assert width_of[1] < 30.0
+        let other = Font.named("no such font", 100.0)?
+        defer Font.close(move other)
+        assert other.shape("i")?.width > 0.0
+    }
+}
+
+@target(os: "macos")
 test "a line runs left to right and a space draws nothing" {
     provide { CoreText } {
         let font = Font.system(32.0)?

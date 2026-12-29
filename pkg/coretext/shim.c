@@ -46,6 +46,14 @@ CFMutableArrayRef bct_open_system(float size) {
     return wrap(CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, NULL));
 }
 
+CFMutableArrayRef bct_open_named(const uint8_t *name, size_t length, float size) {
+    CFStringRef string = CFStringCreateWithBytes(NULL, name, (CFIndex)length, kCFStringEncodingUTF8, false);
+    if (!string) return NULL;
+    CTFontRef font = CTFontCreateWithName(string, size, NULL);
+    CFRelease(string);
+    return wrap(font);
+}
+
 CFMutableArrayRef bct_open_data(const uint8_t *bytes, size_t length, float size) {
     CFDataRef data = CFDataCreate(NULL, bytes, (CFIndex)length);
     if (!data) return NULL;

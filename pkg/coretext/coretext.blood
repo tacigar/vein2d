@@ -54,6 +54,7 @@ pub struct Line { glyphs: Vec<Glyph>, width: f32 }
 /// The C functions, for the wrappers below.
 pub extern service CoreText {
     priv fn raw_open_system(size: f32) -> Option<Font> = "bct_open_system"
+    priv fn raw_open_named(name: [u8], size: f32) -> Option<Font> = "bct_open_named"
     priv fn raw_open_data(bytes: [u8], size: f32) -> Option<Font> = "bct_open_data"
     priv fn raw_close(f: u64) = "bct_close"
     priv fn raw_metrics(f: Font, mut out: Metrics) = "bct_metrics_of"
@@ -66,6 +67,14 @@ pub extern service CoreText {
 /// The system's interface font.
 pub fn Font.system(size: f32) -> Font needs { CoreText } fails { Error } {
     match CoreText.raw_open_system(size) {
+        .Some(f) => f
+        .None => fail .Failed
+    }
+}
+
+/// An installed font, such as "Arial" or "Helvetica Bold". Without one of that name, another takes its place.
+pub fn Font.named(name: str, size: f32) -> Font needs { CoreText } fails { Error } {
+    match CoreText.raw_open_named(std.bytes.of_str(name), size) {
         .Some(f) => f
         .None => fail .Failed
     }

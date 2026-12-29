@@ -72,6 +72,12 @@ pub fn Font.system(size: f32, density: f32) -> Font needs { coretext.CoreText } 
     wrap(coretext.Font.system(size * density)?, density)
 }
 
+/// An installed font, such as "Arial", otherwise like `system`. If there is none of that name, another
+/// takes its place.
+pub fn Font.named(name: str, size: f32, density: f32) -> Font needs { coretext.CoreText } fails { coretext.Error } {
+    wrap(coretext.Font.named(name, size * density)?, density)
+}
+
 /// A font from the bytes of a TrueType or OpenType file, otherwise like `system`.
 pub fn Font.from_data(bytes: [u8], size: f32, density: f32) -> Font needs { coretext.CoreText } fails { coretext.Error } {
     wrap(coretext.Font.from_data(bytes, size * density)?, density)
