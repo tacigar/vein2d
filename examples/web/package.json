@@ -1,0 +1,22 @@
+{
+  "name": "vein2d-web-example",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "../../tools/make-web-view cards_view && npm run bundle",
+    "bundle": "esbuild app.jsx worker=vein2d-web/worker --bundle --format=esm --preserve-symlinks --jsx=automatic --define:process.env.NODE_ENV=\\\"production\\\" --outdir=../../build/web --log-level=warning",
+    "start": "npm run build && node serve.js",
+    "check": "npm run build && node check.js"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "vein2d-electron": "file:../../pkg/vein2d_electron/js",
+    "vein2d-web": "file:../../pkg/vein2d_web/js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright": "^1.57.0"
+  }
+}
