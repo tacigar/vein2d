@@ -29,8 +29,11 @@ export const createText = (bytes, numbers, useInPage) => {
     context.textBaseline = 'alphabetic'
   }
   const open = (family, size) => fonts.push({ family, size }) - 1
+  const used = new Set()
   const openInstalled = async (family, size) => {
-    await useInPage(`${size}px ${family}`)
+    // Once is enough for all sizes, and the page may be too busy to answer soon.
+    if (!used.has(family)) await useInPage(`${size}px ${family}`)
+    used.add(family)
     return open(family, size)
   }
   const widthOf = text => context.measureText(text).width

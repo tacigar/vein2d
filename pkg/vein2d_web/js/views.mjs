@@ -118,12 +118,16 @@ export const webViews = ({ wasm, startWorker, onError = console.error }) => {
       const module = await load(name)
       const id = next++
       const canvas = document.createElement('canvas')
-      canvas.style.cssText = 'position: fixed; z-index: -2; pointer-events: none'
+      canvas.style.cssText = 'position: fixed; z-index: -2; pointer-events: none; opacity: 0'
       const view = { canvas, worker: startWorker(), covered: [], held: 0, pinched: 0 }
       view.worker.onmessage = ({ data }) => {
         if ('text' in data) listeners.forEach(listener => listener(id, data.text))
-        // WebKit shows what a worker draws only after the canvas was put in place once more.
-        if ('drawn' in data && views.has(id)) document.body.append(canvas)
+        if ('drawn' in data && views.has(id)) {
+          // Until now it was black.
+          canvas.style.opacity = ''
+          // WebKit shows what a worker draws only after the canvas was put in place once more.
+          document.body.append(canvas)
+        }
         if ('font' in data) {
           useFont(data.font)
           view.worker.postMessage({ font: data.font })
