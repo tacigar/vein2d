@@ -1,0 +1,6 @@
+/// `sdl3` for a browser: only what drawing and events need, done by js/drawing.mjs.
+Package {
+    name: "sdl3"
+    caps: []
+    ffi: Ffi { symbols: ["vw_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

@@ -1,0 +1,145 @@
+/// `vein2d.sdl` for a browser, with the parts of it that views and `vein2d.text` use.
+namespace vein2d.sdl
+
+pub linear struct Renderer {
+    /// The textures that exist.
+    priv alive: Set<u32>
+    /// For one call to `Sdl.draw`, kept for their memory.
+    priv batches: Vec<u32>
+    priv textures: Vec<u32>
+    priv levels: u32
+}
+
+@derive(Copy)
+pub struct TextureOptions {
+    /// As in the other `vein2d.sdl`.
+    levels: u32 = 16
+}
+
+/// Set in the number of a texture that is the picture of a page.
+priv const PAGE: u32 = 0x80000000
+
+pub fn Renderer.add_blank(mut r: Renderer, width: u32, height: u32, options: TextureOptions) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
+    let id = sdl3.Sdl.texture(width, height, std.num.min(options.levels, r.levels))
+    if id == 0 { fail sdl3.Error { message: "the browser refused a texture" } }
+    r.alive.insert(id)
+    vein2d.Texture { id: vein2d.TextureId { raw: id.to_u64() }, width: width.to_f32(), height: height.to_f32() }
+}
+
+pub fn Renderer.add_premultiplied(mut r: Renderer, width: u32, height: u32, rgba: [u8], options: TextureOptions) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
+    let texture = r.add_blank(width, height, options)?
+    sdl3.Sdl.update(texture.id.raw.to_u32(), 0, 0, width, height, rgba)
+    texture
+}
+
+pub fn Renderer.update_premultiplied(mut r: Renderer, id: vein2d.TextureId, x: u32, y: u32, width: u32, height: u32, rgba: [u8]) needs { sdl3.Sdl } fails { sdl3.Error } {
+    if !r.alive.contains(id.raw.to_u32()) { fail sdl3.Error { message: "the texture was released" } }
+    sdl3.Sdl.update(id.raw.to_u32(), x, y, width, height, rgba)
+}
+
+pub fn Renderer.add_texture(mut r: Renderer, width: u32, height: u32, rgba: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
+    let pixels: Vec<u8> = Vec.with_capacity(rgba.len())
+    for i in 0..rgba.len() {
+        let alpha = if i % 4 == 3 { 255 } else { (rgba[i - i % 4 + 3]).to_u32() }
+        pixels.push(((rgba[i].to_u32() * alpha + 127) / 255).to_u8())
+    }
+    r.add_premultiplied(width, height, pixels, .{})?
+}
+
+pub fn Renderer.add_image(mut r: Renderer, file: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error, image.Error } {
+    let decoded = image.decode(file, image.Caps.default())?
+    r.add_texture(decoded.w, decoded.h, decoded.pixels)?
+}
+
+pub fn Renderer.release_texture(mut r: Renderer, id: vein2d.TextureId) needs { sdl3.Sdl } {
+    let raw = id.raw.to_u32()
+    if r.alive.remove(raw) { sdl3.Sdl.release(raw) }
+}
+
+priv fn Renderer.draw_page(mut r: Renderer, page: u32, width: f32, height: f32, clear: vein2d.Color, instances: [f32], batches: [vein2d.Batch], textures: [vein2d.TextureId]) needs { sdl3.Sdl } fails { sdl3.Error } {
+    r.batches.clear()
+    for b in batches {
+        r.batches.push(b.first)
+        r.batches.push(b.count)
+        r.batches.push(b.first_texture)
+        r.batches.push(b.texture_count)
+        r.batches.push(if b.clipped { 1 } else { 0 })
+    }
+    r.textures.clear()
+    for id in textures {
+        match id.page() {
+            .Some(shown) => r.textures.push(PAGE | shown.to_u32())
+            .None => {
+                if !r.alive.contains(id.raw.to_u32()) { fail sdl3.Error { message: "a sprite uses a texture that this renderer doesn't have" } }
+                r.textures.push(id.raw.to_u32())
+            }
+        }
+    }
+    sdl3.Sdl.draw(page, width, height, [clear.r * clear.a, clear.g * clear.a, clear.b * clear.a, clear.a], instances, r.batches, r.textures)
+}
+
+/// The canvas.
+pub linear struct Window {
+    pub renderer: Renderer
+    /// When `frame_time` was last called, or 0.
+    priv last: f64
+}
+
+pub fn Window.open_in(_view: u64, filter: sdl3.Filter) -> Window needs { sdl3.Sdl } fails { sdl3.Error } {
+    let renderer = Renderer { alive: Set.new(), batches: [], textures: [], levels: if filter is .Linear { 16 } else { 0 } }
+    if sdl3.Sdl.width() < 0.0 {
+        let Renderer { .. } = move renderer
+        fail sdl3.Error { message: "there is no canvas" }
+    }
+    Window { renderer, last: 0.0 }
+}
+
+pub fn Window.close(move w: Window) needs { sdl3.Sdl } {
+    let Window { renderer, .. } = move w
+    let Renderer { alive, .. } = move renderer
+    for id in alive.items_view() { sdl3.Sdl.release(id) }
+}
+
+pub fn Window.size(_w: Window) -> (f32, f32) needs { sdl3.Sdl } fails { sdl3.Error } {
+    let width = sdl3.Sdl.width()
+    if width < 0.0 { fail sdl3.Error { message: "the canvas is gone" } }
+    (width, sdl3.Sdl.height())
+}
+
+pub fn Window.add_texture(mut w: Window, width: u32, height: u32, rgba: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error } {
+    w.renderer.add_texture(width, height, rgba)?
+}
+
+pub fn Window.add_image(mut w: Window, file: [u8]) -> vein2d.Texture needs { sdl3.Sdl } fails { sdl3.Error, image.Error } {
+    w.renderer.add_image(file)?
+}
+
+pub fn Window.release_texture(mut w: Window, id: vein2d.TextureId) needs { sdl3.Sdl } { w.renderer.release_texture(id) }
+
+pub fn Window.pixel_density(_w: Window) -> f32 needs { sdl3.Sdl } { sdl3.Sdl.density() }
+
+pub fn Window.frame_time(mut w: Window) -> f32 needs { sdl3.Sdl } {
+    let now = sdl3.Sdl.seconds()
+    let passed = if w.last == 0.0 { 0.0 } else { now - w.last }
+    w.last = now
+    std.num.min(passed.to_f32(), 0.05)
+}
+
+/// Shows one frame, and returns when it is time for the next.
+pub fn Window.draw(mut w: Window, clear: vein2d.Color, list: vein2d.DrawList) -> bool needs { sdl3.Sdl } fails { sdl3.Error } {
+    let (width, height) = w.size()?
+    sdl3.Sdl.clips(list.clips())
+    let pages = list.pages()
+    let deepest: u64 = 0
+    for page in pages { deepest = std.num.max(deepest, page.depth) }
+    // The deepest first, because pages show deeper ones.
+    for up in 0..deepest {
+        for i in 0..pages.len() {
+            if pages[i].depth != deepest - up || pages[i].len() == 0 { continue }
+            w.renderer.draw_page(i.to_u32() + 1, pages[i].width, pages[i].height, vein2d.Color { a: 0.0 }, pages[i].instances(), pages[i].batches(), pages[i].textures())?
+        }
+    }
+    w.renderer.draw_page(0, width, height, clear, list.instances(), list.batches(), list.textures())?
+    sdl3.Sdl.frame()
+    true
+}

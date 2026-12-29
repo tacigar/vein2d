@@ -1,0 +1,6 @@
+/// `vein2d.sdl` for a browser: textures and drawing, without SDL.
+Package {
+    name: "vein2d.sdl"
+    caps: []
+    deps: [Dep { name: "sdl3", allow_ffi: true }, Dep { name: "vein2d" }, Dep { name: "image", source: .Blood }]
+}

@@ -1,0 +1,43 @@
+/// What views use of `sdl3`, in a browser. js/drawing.mjs does the work.
+namespace sdl3
+
+@derive(Eq, Show)
+pub struct Error { message: str }
+
+@derive(Copy, Eq, Show)
+pub enum Filter { Nearest, Linear }
+
+pub enum Event {
+    Quit
+    KeyDown { key: u32 }
+    KeyUp { key: u32 }
+    MouseMove { x: f32, y: f32 }
+    MouseDown { button: u32, x: f32, y: f32 }
+    MouseUp { button: u32, x: f32, y: f32 }
+    Wheel { x: f32, y: f32 }
+    Pinch { scale: f32 }
+    Other { kind: u32 }
+}
+
+pub const BUTTON_LEFT: u32 = 1
+pub const BUTTON_MIDDLE: u32 = 2
+pub const BUTTON_RIGHT: u32 = 3
+
+pub extern service Sdl {
+    fn width() -> f32 = "vw_width"
+    fn height() -> f32 = "vw_height"
+    fn density() -> f32 = "vw_density"
+    /// Since some moment before the view opened.
+    fn seconds() -> f64 = "vw_seconds"
+    /// Returns when it is time for the next frame.
+    fn frame() = "vw_frame"
+    /// A clear texture. Never 0.
+    fn texture(width: u32, height: u32, levels: u32) -> u32 = "vw_texture"
+    fn update(id: u32, x: u32, y: u32, width: u32, height: u32, rgba: [u8]) = "vw_update"
+    fn release(id: u32) = "vw_release"
+    fn clips(data: [f32]) = "vw_clips"
+    /// Draws into the picture of page `page - 1`, or into the canvas for 0. A batch is five numbers: the
+    /// fields of `vein2d.Batch`. A texture is what `texture` returned, or for a page its number and the
+    /// highest bit.
+    fn draw(page: u32, width: f32, height: f32, clear: [f32], instances: [f32], batches: [u32], textures: [u32]) = "vw_draw"
+}

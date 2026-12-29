@@ -1,0 +1,6 @@
+/// `coretext` for a browser: the same coretext.blood, but js/text.mjs does the work.
+Package {
+    name: "coretext"
+    caps: []
+    ffi: Ffi { symbols: ["bct_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

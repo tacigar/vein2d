@@ -1,0 +1,93 @@
+#!/usr/bin/env node
+// Builds a view for vein2d.electron as WebAssembly, for pkg/vein2d_web/js to run in a browser:
+//
+//   tools/make-web-view PACKAGE [FOLDER [PROJECT]]
+//   tools/make-web-view cards_view build/web
+//
+// makes FOLDER/PACKAGE.wasm. FOLDER is build/web otherwise. PROJECT is where PACKAGE is, or else this
+// repository. Needs a clang that knows wasm32 and its wasm-ld, such as those of wasi-sdk, and
+// wasm-opt of Binaryen. BLOOD_CC, BLOOD_WASM_LD and WASM_OPT tell where they are, or else PATH.
+import { execFileSync } from 'node:child_process'
+import { cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+
+const root = path.dirname(import.meta.dirname)
+const [name, folder = path.join(root, 'build/web'), project = root] = process.argv.slice(2)
+if (!name) {
+  console.error('tools/make-web-view PACKAGE [FOLDER [PROJECT]]')
+  process.exit(2)
+}
+
+const env = { ...process.env, PATH: `${process.env.PATH}:${homedir()}/.blood/bin` }
+const find = (variable, command) => {
+  if (env[variable]) return env[variable]
+  const found = env.PATH.split(':').map(at => path.join(at, command)).find(at => existsSync(at))
+  if (found) return found
+  console.error(`make-web-view: no ${command} in PATH, and ${variable} isn't set`)
+  process.exit(1)
+}
+env.BLOOD_CC = find('BLOOD_CC', 'clang')
+env.BLOOD_WASM_LD = find('BLOOD_WASM_LD', 'wasm-ld')
+const optimizer = find('WASM_OPT', 'wasm-opt')
+
+// Where each package is. The web's own take the place of others with their names.
+const packages = new Map()
+const add = (base, pattern) => {
+  for (const file of globSync(pattern, { cwd: base, exclude: at => /node_modules|^build$|^\.blood$/.test(path.basename(at)) })) {
+    const at = path.join(base, file)
+    const own = /^\s*name: "([^"]+)"/m.exec(readFileSync(at, 'utf8'))?.[1]
+    if (own) packages.set(own, path.dirname(at))
+  }
+}
+const web = path.join(root, 'pkg/vein2d_web')
+add(root, 'pkg/*/package.blood')
+add(path.resolve(project), '**/package.blood')
+add(web, '*/package.blood')
+/** Packages of the web that are only another manifest for the same code. */
+const code = { coretext: 'pkg/coretext/coretext.blood', 'vein2d.electron': 'pkg/vein2d_electron/electron.blood' }
+
+mkdirSync(folder, { recursive: true })
+// Two packages of one name can't be in one workspace, so this makes another.
+const work = mkdtempSync(path.join(path.resolve(folder), '.work.'))
+try {
+  const members = []
+  const copy = own => {
+    const at = packages.get(own)
+    if (!at) throw new Error(`there is no package ${own}`)
+    if (members.includes(own)) return
+    members.push(own)
+    const to = path.join(work, own)
+    cpSync(at, to, { recursive: true, filter: file => !/_tests\.blood$|package\.lock$|workspace\.blood$|node_modules|\.md$/.test(file) })
+    if (code[own]) cpSync(path.join(root, code[own]), path.join(to, path.basename(code[own])))
+    let manifest = readFileSync(path.join(to, 'package.blood'), 'utf8').replace(/source: \.Git \{[^}]*\},?\s*/g, '')
+    if (/^\s*entry:/m.test(manifest)) {
+      // A program that offers something too. Its own part opens windows, which a browser doesn't have.
+      manifest = manifest.replace(/^\s*entry:.*\n/m, '')
+      rmSync(path.join(to, 'main.blood'), { force: true })
+    }
+    writeFileSync(path.join(to, 'package.blood'), manifest)
+    for (const [, dep, rest] of manifest.matchAll(/Dep \{ name: "([^"]+)"([^}]*)\}/g)) if (!rest.includes('source: .Blood')) copy(dep)
+  }
+  copy(name)
+  const [toolchain] = /toolchain: "[^"]+"/.exec(readFileSync(path.join(root, 'workspace.blood'), 'utf8'))
+  writeFileSync(path.join(work, 'workspace.blood'), `Workspace { ${toolchain}, members: ${JSON.stringify(members)} }\n`)
+  execFileSync('blood', ['pkg', 'lock'], { cwd: work, env, stdio: ['ignore', 'ignore', 'inherit'] })
+  const raw = path.join(work, 'raw.wasm')
+  const done = path.join(work, 'done.wasm')
+  execFileSync('blood', ['build', name, '--release', '--target', 'wasm32-unknown-unknown', '--emit', 'cdylib', '-o', raw], { cwd: work, env, stdio: ['ignore', 'inherit', 'inherit'] })
+  // The view's loop waits for frames, and fonts take time to load: see `createPauses` in worker.mjs.
+  execFileSync(optimizer, [
+    raw, '-o', done, '-O2', '--asyncify', '--pass-arg=asyncify-imports@env.vw_frame,env.bct_open_data', '--pass-arg=asyncify-ignore-indirect',
+    '--enable-simd', '--enable-bulk-memory', '--enable-nontrapping-float-to-int', '--enable-sign-ext', '--enable-mutable-globals',
+    '--enable-multivalue', '--enable-reference-types',
+  ], { stdio: 'inherit' })
+  // The finished file replaces the old one at once.
+  renameSync(done, path.join(folder, `${name}.wasm`))
+  console.log(path.join(folder, `${name}.wasm`))
+} catch (error) {
+  console.error(`make-web-view: ${error.message}`)
+  process.exitCode = 1
+} finally {
+  rmSync(work, { recursive: true, force: true })
+}

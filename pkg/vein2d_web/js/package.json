@@ -1,0 +1,11 @@
+{
+  "name": "vein2d-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Draws vein2d views in a browser",
+  "exports": {
+    ".": "./views.mjs",
+    "./worker": "./worker.mjs"
+  }
+}

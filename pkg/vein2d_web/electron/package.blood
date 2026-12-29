@@ -1,0 +1,10 @@
+/// `vein2d.electron` for a browser: the same electron.blood, but js/worker.mjs is at the other end.
+Package {
+    name: "vein2d.electron"
+    caps: []
+    ffi: Ffi { symbols: ["vein_host_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+    deps: [
+        Dep { name: "sdl3", allow_ffi: true },
+        Dep { name: "vein2d.sdl", allow_ffi: true },
+    ]
+}
