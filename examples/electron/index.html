@@ -7,7 +7,8 @@
   body { font: 14px system-ui; color: #eee; overflow: hidden; user-select: none; }
   .page { display: flex; height: 100%; }
   .side { width: 220px; box-sizing: border-box; padding: 16px; background: #14161e; }
-  .cards { flex: 1; }
+  .behind { position: absolute; inset: 0 0 0 220px; background: #1c1f2a; }
+  .cards { flex: 1; position: relative; }
   .closed { background: #1c1f2a; }
   .panel { position: absolute; right: 20px; bottom: 20px; padding: 12px; border-radius: 14px; background: #14161ec0; }
   button { margin: 0 8px 8px 0; padding: 8px 14px; border: 0; border-radius: 8px; background: #5865f2; color: #fff; font: inherit; }

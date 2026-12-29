@@ -31,6 +31,8 @@ app.whenReady().then(async () => {
   const all = await zoom()
   check('the view opens and tells the page its zoom', all > 0, `${all}%`)
   check('the view is as large as its element', await size() === '980 × 772', await size())
+  const behind = () => js('getComputedStyle(document.querySelector(".behind")).backgroundColor')
+  check('what is behind the view does not hide it', await behind() === 'rgba(0, 0, 0, 0)', await behind())
   picture('1-all')
 
   await press('card')
@@ -54,7 +56,10 @@ app.whenReady().then(async () => {
   for (let i = 0; i < 3; i++) {
     await press('shown')
     await sleep(300)
-    if (i === 0) picture('5-closed')
+    if (i === 0) {
+      check('it has its background again without the view', await behind() === 'rgb(28, 31, 42)', await behind())
+      picture('5-closed')
+    }
     await press('shown')
     await sleep(1200)
   }

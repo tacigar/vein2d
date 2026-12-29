@@ -66,8 +66,8 @@ JavaScript is busy.
   `tools/make-electron-view PACKAGE` builds it.
 - The JavaScript side is `pkg/vein2d_electron/js`: `attachViews` for the main process, a preload script and
   `<VeinView view="..." onMessage={...} />`. Both sides send each other texts.
-- A view is behind the page. While one is open, the window and everything the view is in lose their
-  backgrounds, and the innermost color is painted around the view instead.
+- A view is behind the page. While one is open, the window and everything behind the view lose their
+  backgrounds, and the nearest color is painted around the view instead.
   `backdrop-filter` doesn't blur a view, and it can't go between two elements.
 - What the page shows in front of a view gets the mouse instead of the view: its children, and what comes
   later in the document, unless it has `pointer-events: none`. The page gets every event too, and the

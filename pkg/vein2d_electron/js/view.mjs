@@ -29,27 +29,50 @@ const coveringRects = (element, at) => {
   return found
 }
 
+/** The elements painted behind `element`, the nearest first. Some may not be its ancestors, such as the panel below an overlay. */
+const behind = (element, [x, y, width, height]) => {
+  const found = new Set()
+  for (const across of [0.5, 0.02, 0.98]) {
+    for (const down of [0.5, 0.02, 0.98]) {
+      const stack = document.elementsFromPoint(x + width * across, y + height * down)
+      const own = stack.indexOf(element)
+      if (own >= 0) stack.slice(own + 1).forEach(other => found.add(other))
+    }
+  }
+  return found
+}
+
 /**
- * Takes away the backgrounds of `element` and everything it is in, which would hide the view, and
- * paints the innermost one's color around the element instead. `place` tells where that is.
+ * Takes away the backgrounds of `element` and everything behind it, which would hide the view, and
+ * paints the nearest one's color around the element instead. `place` tells where that is.
  */
 const openHole = element => {
   const changed = []
+  const around = document.createElement('div')
+  around.style.cssText = 'position: fixed; z-index: -1; pointer-events: none'
+  document.body.append(around)
   let color = null
-  for (let at = element; at; at = at.parentElement) {
+  const clear = at => {
     const { backgroundColor, backgroundImage } = getComputedStyle(at)
     const isClear = /^rgba\(.*, 0\)$/.test(backgroundColor)
-    if (isClear && backgroundImage === 'none') continue
+    if (isClear && backgroundImage === 'none') return
     if (!isClear) color ??= backgroundColor
     changed.push([at, at.style.getPropertyValue('background'), at.style.getPropertyPriority('background')])
     at.style.setProperty('background', 'transparent', 'important')
   }
-  const around = document.createElement('div')
-  around.style.cssText = `position: fixed; z-index: -1; pointer-events: none; box-shadow: 0 0 0 200vmax ${color ?? 'white'}`
-  document.body.append(around)
   return {
-    place: ([x, y, width, height]) => {
-      Object.assign(around.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` })
+    place: at => {
+      const [x, y, width, height] = at
+      clear(element)
+      behind(element, at).forEach(clear)
+      for (let outer = element.parentElement; outer; outer = outer.parentElement) clear(outer)
+      Object.assign(around.style, {
+        left: `${x}px`,
+        top: `${y}px`,
+        width: `${width}px`,
+        height: `${height}px`,
+        boxShadow: `0 0 0 200vmax ${color ?? 'white'}`,
+      })
     },
     close: () => {
       around.remove()
@@ -60,7 +83,7 @@ const openHole = element => {
 
 /**
  * Opens a native view behind `element`, and keeps it there until `close`. Until then, the element and
- * everything it is in have no background. `onMessage` gets the texts that the view sends.
+ * everything behind it have no background. `onMessage` gets the texts that the view sends.
  *
  *   const cards = openView(element, 'cards_view', text => ...)
  *   cards.send('all')
