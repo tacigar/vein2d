@@ -8,7 +8,10 @@ const EMOJI = /\p{Emoji_Presentation}|\u{fe0f}/u
 /** What may not start a line. */
 const CLOSING = /^[\s、。，．・：；？！゛゜ー々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ）］｝」』】〉》〕’”,.:;?!)\]}%]/u
 
-export const createText = (bytes, numbers) => {
+/** What may not end a line. */
+const OPENING = /[（［｛「『【〈《〔‘“(\[{]$/u
+
+export const createText = (bytes, numbers, useInPage) => {
   const context = new OffscreenCanvas(64, 64).getContext('2d', { willReadFrequently: true })
   const decoder = new TextDecoder()
   const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -26,6 +29,10 @@ export const createText = (bytes, numbers) => {
     context.textBaseline = 'alphabetic'
   }
   const open = (family, size) => fonts.push({ family, size }) - 1
+  const openInstalled = async (family, size) => {
+    await useInPage(`${size}px ${family}`)
+    return open(family, size)
+  }
   const widthOf = text => context.measureText(text).width
   const number = cluster => {
     if (!numberOf.has(cluster)) numberOf.set(cluster, clusters.push(cluster) - 1)
@@ -43,8 +50,8 @@ export const createText = (bytes, numbers) => {
   }
 
   return {
-    bct_open_system: size => open('system-ui, sans-serif', size),
-    bct_open_named: (at, length, size) => open(`${JSON.stringify(decoder.decode(bytes(at, length)))}, sans-serif`, size),
+    bct_open_system: size => openInstalled('system-ui, sans-serif', size),
+    bct_open_named: (at, length, size) => openInstalled(`${JSON.stringify(decoder.decode(bytes(at, length)))}, sans-serif`, size),
     bct_open_data: async (at, length, size) => {
       const family = `vein2d-${++loaded}`
       try {
@@ -94,10 +101,10 @@ export const createText = (bytes, numbers) => {
         while (text[from] === ' ') from++
         to = Math.max(to, from)
       }
-      // What can't start a line stays with the word before.
+      // What can't start a line stays with the word before, and what can't end one with the word after.
       const parts = []
       for (const { segment } of words.segment(text)) {
-        if (parts.length && CLOSING.test(segment)) parts[parts.length - 1] += segment
+        if (parts.length && (CLOSING.test(segment) || OPENING.test(parts.at(-1)))) parts[parts.length - 1] += segment
         else parts.push(segment)
       }
       let end = 0

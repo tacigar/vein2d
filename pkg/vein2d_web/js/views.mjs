@@ -70,6 +70,13 @@ export const webViews = ({ wasm, startWorker, onError = console.error }) => {
     },
     gestureend: () => { for (const view of views.values()) view.pinched = 0 },
   }
+  // Firefox finds fonts in a worker only after a page has used them, those for other scripts too.
+  let probe
+  const useFont = font => {
+    probe ??= document.createElement('canvas').getContext('2d')
+    probe.font = font
+    probe.measureText('aあ가ع')
+  }
   const sizeOf = ([, , width, height]) => ({ width, height, density: devicePixelRatio })
   const resize = () => { for (const view of views.values()) view.worker.postMessage({ size: sizeOf(view.at) }) }
   // Fires when the window comes to a display of another density.
@@ -115,6 +122,12 @@ export const webViews = ({ wasm, startWorker, onError = console.error }) => {
       const view = { canvas, worker: startWorker(), covered: [], held: 0, pinched: 0 }
       view.worker.onmessage = ({ data }) => {
         if ('text' in data) listeners.forEach(listener => listener(id, data.text))
+        // WebKit shows what a worker draws only after the canvas was put in place once more.
+        if ('drawn' in data && views.has(id)) document.body.append(canvas)
+        if ('font' in data) {
+          useFont(data.font)
+          view.worker.postMessage({ font: data.font })
+        }
         if ('error' in data) onError(new Error(`${name}: ${data.error}`))
       }
       view.worker.onerror = event => onError(new Error(`${name}: ${event.message ?? 'its worker did not start'}`))

@@ -76,9 +76,9 @@ try {
   const raw = path.join(work, 'raw.wasm')
   const done = path.join(work, 'done.wasm')
   execFileSync('blood', ['build', name, '--release', '--target', 'wasm32-unknown-unknown', '--emit', 'cdylib', '-o', raw], { cwd: work, env, stdio: ['ignore', 'inherit', 'inherit'] })
-  // The view's loop waits for frames, and fonts take time to load: see `createPauses` in worker.mjs.
+  // The view's loop waits for frames, and opening a font takes time too: see `createPauses` in worker.mjs.
   execFileSync(optimizer, [
-    raw, '-o', done, '-O2', '--asyncify', '--pass-arg=asyncify-imports@env.vw_frame,env.bct_open_data', '--pass-arg=asyncify-ignore-indirect',
+    raw, '-o', done, '-O2', '--asyncify', '--pass-arg=asyncify-imports@env.vw_frame,env.bct_open_system,env.bct_open_named,env.bct_open_data', '--pass-arg=asyncify-ignore-indirect',
     '--enable-simd', '--enable-bulk-memory', '--enable-nontrapping-float-to-int', '--enable-sign-ext', '--enable-mutable-globals',
     '--enable-multivalue', '--enable-reference-types',
   ], { stdio: 'inherit' })

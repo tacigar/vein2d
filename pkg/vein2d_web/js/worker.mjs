@@ -41,6 +41,10 @@ const createPauses = () => {
   }
 }
 
+/** Calls to make once the page has used a font. */
+const waiting = []
+const useInPage = font => new Promise(done => { waiting.push(done); postMessage({ font }) })
+
 const start = async (module, canvas) => {
   let view
   const bytes = (at, length) => new Uint8Array(view.memory.buffer, at >>> 0, length >>> 0)
@@ -52,17 +56,25 @@ const start = async (module, canvas) => {
     if (canvas.height !== height) canvas.height = height
   }
   const pauses = createPauses()
-  const text = createText(bytes, numbers)
+  const text = createText(bytes, numbers, useInPage)
   let message = new Uint8Array()
+  let frames = 0
   const functions = {
     ...createDrawing(canvas, size, bytes),
     ...text,
+    bct_open_system: pauses.wait(text.bct_open_system),
+    bct_open_named: pauses.wait(text.bct_open_named),
     bct_open_data: pauses.wait(text.bct_open_data),
     vw_width: () => size.width,
     vw_height: () => size.height,
     vw_density: () => size.density,
     vw_seconds: () => performance.now() / 1000,
-    vw_frame: pauses.wait(() => new Promise(done => requestAnimationFrame(() => { fit(); done() }))),
+    vw_frame: pauses.wait(() => new Promise(done => requestAnimationFrame(() => {
+      // The first frame has been handed to the browser by now.
+      if (++frames === 2) postMessage({ drawn: true })
+      fit()
+      done()
+    }))),
     vein_host_view: () => 1n,
     // Mirrors `RawInput` in electron.blood.
     vein_host_next: (_, at) => {
@@ -88,6 +100,7 @@ const start = async (module, canvas) => {
 
 onmessage = ({ data }) => {
   if (data.size) Object.assign(size, data.size)
+  if (data.font) waiting.shift()()
   if (data.input) inputs.push(data.input)
   if (data.module) start(data.module, data.canvas).catch(error => postMessage({ error: String(error?.stack ?? error) }))
 }
